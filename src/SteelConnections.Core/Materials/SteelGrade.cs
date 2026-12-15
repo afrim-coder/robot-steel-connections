@@ -44,15 +44,19 @@ public sealed class SteelGrade
     public static SteelGrade S420 { get; } = new("S420", 420, 520, 390, 520); // EN 10025-4 (M)
     public static SteelGrade S460 { get; } = new("S460", 460, 540, 430, 540); // EN 10025-4 (M)
 
-    public static SteelGrade Parse(string name) => name.Trim().ToUpperInvariant() switch
+    /// <summary>
+    /// Maps a Robot material name to a grade. Robot databases use names like "S355", "S 355",
+    /// "S355J2" or "Metal - Steel 50-355", so this looks for a standalone yield value.
+    /// </summary>
+    public static SteelGrade Parse(string name)
     {
-        var n when n.StartsWith("S235") => S235,
-        var n when n.StartsWith("S275") => S275,
-        var n when n.StartsWith("S355") => S355,
-        var n when n.StartsWith("S420") => S420,
-        var n when n.StartsWith("S460") => S460,
-        _ => throw new ArgumentException($"Unknown steel grade '{name}'.")
-    };
+        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"(?<!\d)(235|275|355|420|460)(?!\d)");
+        if (!m.Success) throw new ArgumentException($"Unknown steel grade '{name}'.");
+        return m.Value switch
+        {
+            "235" => S235, "275" => S275, "355" => S355, "420" => S420, _ => S460
+        };
+    }
 
     public override string ToString() => Name;
 }

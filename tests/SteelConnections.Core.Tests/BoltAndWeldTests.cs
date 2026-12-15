@@ -38,8 +38,20 @@ public class BoltAndWeldTests
     [Fact] public void Fillet_weld_simplified_S355_a5()
     {
         var w = new FilletWeld(SteelGrade.S355, 10, NL);
-        Assert.Equal(1257.4, w.Simplified(0, 5).Rd, 1);
+        Assert.Equal(1257.3, w.Simplified(0, 5).Rd, 1);   // 490 / (√3 · 0.9 · 1.25) · 5 = 1257.34
     }
+
+    [Theory]
+    [InlineData("S355", "S355")]
+    [InlineData("S 355", "S355")]
+    [InlineData("S355J2", "S355")]
+    [InlineData("Metal - Steel 50-355", "S355")]
+    [InlineData("S 235", "S235")]
+    public void Steel_grade_parses_robot_material_names(string robotName, string expected) =>
+        Assert.Equal(expected, SteelGrade.Parse(robotName).Name);
+
+    [Fact] public void Steel_grade_rejects_unknown() =>
+        Assert.Throws<System.ArgumentException>(() => SteelGrade.Parse("C30/37"));
 
     [Fact] public void Steel_thickness_step()
     {
