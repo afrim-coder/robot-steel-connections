@@ -19,8 +19,11 @@ public sealed record CapPlateGeometry(
     double ColumnWeldThroat,
     BearingStiffenerPair? Stiffeners = null,
     double StiffenerWeldThroat = 4,
-    bool ContactBearing = false) : IConnectionGeometry
+    bool ContactBearing = false,
+    double? BeamEndDistance = null) : IConnectionGeometry
 {
+    /// <summary>True when the beam ends over the column (BeamEndDistance = column centre to beam end, mm).</summary>
+    public bool IsBeamEnd => BeamEndDistance is not null;
     public double E1 => (Lp - P) / 2;          // plate end distance along beam
     public double E2Plate => (Bp - G) / 2;     // plate edge distance across beam
 

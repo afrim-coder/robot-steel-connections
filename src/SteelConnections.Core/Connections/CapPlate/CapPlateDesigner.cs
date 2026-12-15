@@ -52,7 +52,8 @@ public static class CapPlateDesigner
     /// so the report can show why.
     /// </summary>
     public static CapPlateDesign Design(CapPlateMembers mem, IReadOnlyList<CapPlateForces> combinations,
-        NationalAnnex na, SteelGrade? plateSteel = null, bool contactBearing = false)
+        NationalAnnex na, SteelGrade? plateSteel = null, bool contactBearing = false,
+        double? beamEndDistance = null)
     {
         plateSteel ??= mem.BeamSteel;
         var beam = mem.Beam;
@@ -83,7 +84,7 @@ public static class CapPlateDesigner
             double gauge = beam.B - 2 * e;
             double pitch = Up5(col.H + 2 * a * Math.Sqrt(2) + b.Dm);
             var geom = new CapPlateGeometry(tp, pitch + 2 * e, beam.B, plateSteel, b, BoltGrade.G8_8,
-                pitch, gauge, a, stiff, aSt, contactBearing);
+                pitch, gauge, a, stiff, aSt, contactBearing, beamEndDistance);
             var d = Verify(mem, geom, combinations, na);
 
             double util = d.CriticalConnectionCheck?.Utilization ?? double.MaxValue;

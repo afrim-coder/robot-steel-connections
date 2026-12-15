@@ -49,6 +49,36 @@ public static class WebTransverseForce
             Math.Abs(fEd), rd, "N");
     }
 
+    /// <summary>
+    /// Load type (c): force applied through one flange near an unstiffened beam END, resisted by shear in the web
+    /// on one side only. EN 1993-1-5 §6.1(2)c, (6.6), §6.5(3) (6.11)–(6.13).
+    /// </summary>
+    /// <param name="c">Distance from the end of the stiff bearing to the beam end, mm.</param>
+    public static CheckResult ResistanceNearEnd(ISection s, double fyw, double fyf, double ss, double c, double fEd, NationalAnnex na)
+    {
+        double hw = s.Hw, tw = s.Tw, tf = s.Tf;
+        double kF = Math.Min(2 + 6 * (ss + c) / hw, 6);                         // (6.6)
+        double fcr = 0.9 * kF * 210000.0 * Math.Pow(tw, 3) / hw;              // (6.5)
+        double m1 = fyf * s.B / (fyw * tw);
+        double le = Math.Min(kF * 210000.0 * tw * tw / (2 * fyw * hw), ss + c);  // (6.13)
+        double LyFor(double m2) => Math.Min(
+            le + tf * Math.Sqrt(m1 / 2 + Math.Pow(le / tf, 2) + m2),          // (6.11)
+            le + tf * Math.Sqrt(m1 + m2));                                     // (6.12)
+        double m2 = 0.02 * Math.Pow(hw / tf, 2);
+        double ly = LyFor(m2);
+        double lambdaF = Math.Sqrt(ly * tw * fyw / fcr);
+        if (lambdaF <= 0.5) { m2 = 0; ly = LyFor(0); lambdaF = Math.Sqrt(ly * tw * fyw / fcr); }
+        double chiF = Math.Min(0.5 / lambdaF, 1.0);
+        double leff = chiF * ly;
+        double rd = fyw * leff * tw / na.GammaM1;
+        return new CheckResult(
+            $"Beam web at beam end, transverse force ({s.Name})", "EN 1993-1-5 §6.2, type (c)",
+            "FRd = fyw · Leff · tw / γM1,  kF = 2 + 6(ss + c)/hw ≤ 6,  ℓy = min((6.11), (6.12))",
+            $"ss = {ss:0} mm, c = {c:0} mm, kF = {kF:0.##}, Fcr = {fcr / 1e3:0} kN, ℓe = {le:0.#} mm, m1 = {m1:0.##}, m2 = {m2:0.##}, " +
+            $"ℓy = {ly:0.#} mm, λF = {lambdaF:0.###}, χF = {chiF:0.###}, Leff = {leff:0.#} mm",
+            Math.Abs(fEd), rd, "N");
+    }
+
     /// <summary>Interaction of transverse force, bending moment and axial force, EN 1993-1-5 §7.2 (7.2).</summary>
     public static CheckResult Interaction(double eta1, double eta2) =>
         new("Beam web, transverse force + bending", "EN 1993-1-5 §7.2 (7.2)",

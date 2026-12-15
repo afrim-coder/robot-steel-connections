@@ -30,6 +30,9 @@ public static class CapPlateChecks
         double clearWeb = beam.Tw + 2 * beam.R + g.Bolt.Dm;
         yield return Detail("Detailing: bolts clear of beam root radius", "Fabrication",
             "g ≥ tw + 2r + dm", clearWeb, g.G);
+        if (g.BeamEndDistance is double endDist)
+            yield return Detail("Detailing: bolts to beam end", "EN 1993-1-8 Table 3.3",
+                "beam end distance − p/2 ≥ 1.2·d0", 1.2 * d0, endDist - g.P / 2);
         if (g.Stiffeners is { } st)
             yield return Detail("Detailing: stiffener outstand", "Fabrication",
                 "2·bs + tw ≤ b", 2 * st.Bs + beam.Tw, beam.B);
@@ -77,7 +80,8 @@ public static class CapPlateChecks
         // Bearing: shear direction varies by combination, so take the smaller edge/pitch values (corner bolt).
         var platePos = new BoltPosition(true, true, Math.Min(g.E1, g.E2Plate), Math.Min(g.E1, g.E2Plate),
             Math.Min(g.P, g.G), Math.Min(g.P, g.G));
-        var beamPos = new BoltPosition(true, true, eBeam, eBeam, Math.Min(g.P, g.G), Math.Min(g.P, g.G));
+        double e1Beam = g.BeamEndDistance is double ed ? Math.Min(eBeam, ed - g.P / 2) : eBeam;
+        var beamPos = new BoltPosition(true, true, e1Beam, eBeam, Math.Min(g.P, g.G), Math.Min(g.P, g.G));
         yield return Rename(bolt.Bearing(fvEd, g.Tp, fuPlate, platePos), "Bearing, cap plate");
         yield return Rename(bolt.Bearing(fvEd, beam.Tf, fuBeamF, beamPos), "Bearing, beam flange");
 
@@ -124,6 +128,14 @@ public static class CapPlateChecks
             var stWeld = new FilletWeld(mem.BeamSteel, Math.Min(beam.Tw, st.Ts), na);
             double lw = 4 * (beam.Hw - 2 * st.Snipe);
             yield return Rename(stWeld.Simplified(fWeb / lw, g.StiffenerWeldThroat), "Stiffener to web welds");
+        }
+        else if (g.BeamEndDistance is double endDist)
+        {
+            double ss = Math.Min(g.Lp, col.H + 2 * g.Tp);
+            double c = Math.Max(0, endDist - ss / 2);
+            var web = WebTransverseForce.ResistanceNearEnd(beam, fyBeamW, fyBeamF, ss, c, fWeb, na);
+            yield return web;
+            yield return WebTransverseForce.Interaction(eta1, web.Utilization);
         }
         else
         {

@@ -70,9 +70,12 @@ public static class BasePlateChecks
         double d0 = g.Anchor.D0 + 4; // anchor holes are usually oversized: d + 6 mm
         yield return Detail("Detailing: anchor edge distance (x)", "EN 1993-1-8 Table 3.3", "(Lp − Px)/2 ≥ 1.2·d0", 1.2 * d0, (g.Lp - g.Px) / 2);
         yield return Detail("Detailing: anchor edge distance (y)", "EN 1993-1-8 Table 3.3", "(Bp − Py)/2 ≥ 1.2·d0", 1.2 * d0, (g.Bp - g.Py) / 2);
-        double clear = mem.Column.H + 2 * g.WeldThroat * Math.Sqrt(2) + g.Anchor.Dm + 10;
-        yield return Detail("Detailing: anchors clear of column weld", "Fabrication",
-            "Px ≥ hc + 2·a·√2 + dm + 10", clear, g.Px);
+        // Corner anchors only need to clear the column weld in one direction.
+        double clearX = mem.Column.H + 2 * g.WeldThroat * Math.Sqrt(2) + g.Anchor.Dm + 10;
+        double clearY = mem.Column.B + 2 * g.WeldThroat * Math.Sqrt(2) + g.Anchor.Dm + 10;
+        yield return g.Px / clearX >= g.Py / clearY
+            ? Detail("Detailing: anchors clear of column weld", "Fabrication", "Px ≥ hc + 2·a·√2 + dm + 10 (or the same across in y)", clearX, g.Px)
+            : Detail("Detailing: anchors clear of column weld", "Fabrication", "Py ≥ bc + 2·a·√2 + dm + 10 (or the same across in x)", clearY, g.Py);
         yield return Detail("Detailing: grout thickness", "EN 1993-1-8 §6.2.5(7)",
             "tg ≤ 0.2 · min(Lp, Bp) for βj = 2/3", g.GroutThickness, 0.2 * Math.Min(g.Lp, g.Bp));
     }
