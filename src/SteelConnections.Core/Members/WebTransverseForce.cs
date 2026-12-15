@@ -71,11 +71,15 @@ public static class WebTransverseForce
         double chiF = Math.Min(0.5 / lambdaF, 1.0);
         double leff = chiF * ly;
         double rd = fyw * leff * tw / na.GammaM1;
+        // Far from the end the web behaves as type (a) (load resisted on both sides); a beam end can never be stronger.
+        double rdA = Resistance(s, fyw, fyf, ss, 0, na).Rd;
+        string capNote = rdA < rd ? $"; capped at the continuous-web value (type (a)) {rdA / 1e3:0.0} kN" : "";
+        rd = Math.Min(rd, rdA);
         return new CheckResult(
             $"Beam web at beam end, transverse force ({s.Name})", "EN 1993-1-5 §6.2, type (c)",
             "FRd = fyw · Leff · tw / γM1,  kF = 2 + 6(ss + c)/hw ≤ 6,  ℓy = min((6.11), (6.12))",
             $"ss = {ss:0} mm, c = {c:0} mm, kF = {kF:0.##}, Fcr = {fcr / 1e3:0} kN, ℓe = {le:0.#} mm, m1 = {m1:0.##}, m2 = {m2:0.##}, " +
-            $"ℓy = {ly:0.#} mm, λF = {lambdaF:0.###}, χF = {chiF:0.###}, Leff = {leff:0.#} mm",
+            $"ℓy = {ly:0.#} mm, λF = {lambdaF:0.###}, χF = {chiF:0.###}, Leff = {leff:0.#} mm{capNote}",
             Math.Abs(fEd), rd, "N");
     }
 
