@@ -183,7 +183,7 @@ public static class CapPlateFem
     }
 
     /// <summary>Looks at the strains while CalculiX is still writing. Reads only what is new since the last time.</summary>
-    private sealed class StrainWatch
+    internal sealed class StrainWatch
     {
         private readonly string _file;
         private long _read;

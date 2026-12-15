@@ -42,7 +42,7 @@ internal sealed class Raster
                 _depth[i] = depth;
                 int rgb = colour(u * a.Value + v * b.Value + w * c.Value);
                 double light = Math.Max(0, Math.Min(1, u * a.Light + v * b.Light + w * c.Light));
-                _colour[i] = (int)((rgb >> 16 & 255) * light) << 16 | (int)((rgb >> 8 & 255) * light) << 8 | (int)((rgb & 255) * light);
+                _colour[i] = (int)((rgb >> 16 & 255) * light + 0.5) << 16 | (int)((rgb >> 8 & 255) * light + 0.5) << 8 | (int)((rgb & 255) * light + 0.5);
             }
     }
 

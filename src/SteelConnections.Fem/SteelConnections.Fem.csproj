@@ -13,4 +13,7 @@
     <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
     <ProjectReference Include="..\SteelConnections.Core\SteelConnections.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SteelConnections.Fem.Tests" />
+  </ItemGroup>
 </Project>

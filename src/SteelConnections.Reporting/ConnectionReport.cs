@@ -24,7 +24,7 @@ public sealed record ReportInfo(string Project, string ModelFile, int Node, Date
 /// <summary>Full PDF calculation report, the same for every connection type.</summary>
 public static class ConnectionReport
 {
-    private static readonly Color Red = Color.FromRgb(185, 25, 25), Green = Color.FromRgb(20, 110, 50), Grey = Color.FromRgb(235, 238, 242);
+    internal static readonly Color Red = Color.FromRgb(185, 25, 25), Green = Color.FromRgb(20, 110, 50), Grey = Color.FromRgb(235, 238, 242);
 
     /// <summary>What no calculation covers. Each connection type adds its own limits.</summary>
     public static readonly string[] Limitations =
@@ -51,7 +51,7 @@ public static class ConnectionReport
         finally { foreach (string f in new[] { sketch, colours }) if (File.Exists(f)) File.Delete(f); }
     }
 
-    private static void SaveSketch(string path, IReadOnlyList<View> views, int columns, double heightMm)
+    internal static void SaveSketch(string path, IReadOnlyList<View> views, int columns, double heightMm)
     {
         using var doc = new PdfDocument();
         var page = doc.AddPage();
@@ -70,11 +70,11 @@ public static class ConnectionReport
         doc.Save(path);
     }
 
-    private static Document Build(ConnectionDesign d, ReportInfo info, string sketch,
-        CapPlateFemResult? fem, string colours)
+    /// <summary>A4 page with the styles, header and footer of all our reports.</summary>
+    internal static (Document, Section) NewDocument(string title, string headerText)
     {
         var doc = new Document();
-        doc.Info.Title = $"{d.Case.Name}, node {info.Node}, {info.Project}";
+        doc.Info.Title = title;
         var normal = doc.Styles[StyleNames.Normal]!;
         normal.Font.Name = "Arial"; normal.Font.Size = 9; normal.ParagraphFormat.SpaceAfter = 3;
         var h1 = doc.Styles[StyleNames.Heading1]!;
@@ -84,12 +84,18 @@ public static class ConnectionReport
         s.PageSetup = doc.DefaultPageSetup.Clone();
         s.PageSetup.PageFormat = PageFormat.A4;
         s.PageSetup.LeftMargin = s.PageSetup.RightMargin = "20mm"; s.PageSetup.TopMargin = "22mm"; s.PageSetup.BottomMargin = "20mm";
-        var header = s.Headers.Primary.AddParagraph($"{info.Project}  |  Node {info.Node}  |  {d.Case.Name}");
+        var header = s.Headers.Primary.AddParagraph(headerText);
         header.Format.Font.Size = 8; header.Format.Borders.Bottom.Width = 0.5;
         var footer = s.Footers.Primary.AddParagraph("PRELIMINARY, not for construction.  Page ");
         footer.AddPageField(); footer.AddText(" of "); footer.AddNumPagesField();
         footer.Format.Font.Size = 8; footer.Format.Alignment = ParagraphAlignment.Center;
+        return (doc, s);
+    }
 
+    private static Document Build(ConnectionDesign d, ReportInfo info, string sketch,
+        CapPlateFemResult? fem, string colours)
+    {
+        var (doc, s) = NewDocument($"{d.Case.Name}, node {info.Node}, {info.Project}", $"{info.Project}  |  Node {info.Node}  |  {d.Case.Name}");
         Front(s, d, info);
         s.AddPageBreak();
         s.AddParagraph("1. Connection", StyleNames.Heading1);
@@ -129,7 +135,7 @@ public static class ConnectionReport
     public static readonly string[] FemNotes =
     {
         "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
-        "The colours run smoothly between the elements. The largest values in the table come from the elements themselves, so they can be a little higher than the colours show.",
+        "The colours run smoothly between the elements. The largest values in the table come from the elements themselves, so they can be higher than the colours show, most of all the strain.",
         "Displacements are relative to the column end of the model, not to the building.",
         "Welds are not modelled. They are checked in section 6.",
         "Bolts are elastic and not tightened. They start in the middle of normal holes (EN 1090-2) and carry shear only after the hole clearance is used up.",
@@ -153,10 +159,7 @@ public static class ConnectionReport
         }
         s.AddParagraph().Format.SpaceAfter = 0;
         foreach (string n in FemNotes)
-        {
-            var p = s.AddParagraph("•\t" + n);
-            p.Format.LeftIndent = "5mm"; p.Format.FirstLineIndent = "-5mm"; p.Format.TabStops.AddTabStop("5mm");
-        }
+            Bullet(s, n);
         s.AddPageBreak();
         var image = s.AddImage(colours);
         image.Width = "170mm"; image.LockAspectRatio = true;
@@ -186,10 +189,7 @@ public static class ConnectionReport
 
         s.AddParagraph("Limitations", StyleNames.Heading1);
         foreach (string l in Limitations.Concat(d.Limitations))
-        {
-            var p = s.AddParagraph("•\t" + l);
-            p.Format.LeftIndent = "5mm"; p.Format.FirstLineIndent = "-5mm"; p.Format.TabStops.AddTabStop("5mm");
-        }
+            Bullet(s, l);
     }
 
     private static void Input(Section s, ConnectionDesign d)
@@ -259,7 +259,7 @@ public static class ConnectionReport
 
     // ---- layout helpers
 
-    private static Table Table(Section s, params double[] widthsMm)
+    internal static Table Table(Section s, params double[] widthsMm)
     {
         var t = s.AddTable();
         t.Borders.Width = 0.4; t.Borders.Color = Color.FromRgb(190, 195, 200);
@@ -267,23 +267,29 @@ public static class ConnectionReport
         foreach (double w in widthsMm) t.AddColumn(Unit.FromMillimeter(w));
         return t;
     }
-    private static Row Cells(Table t, params string[] text)
+    internal static Row Cells(Table t, params string[] text)
     {
         var r = t.AddRow();
         for (int i = 0; i < text.Length; i++) r.Cells[i].AddParagraph(text[i]);
         return r;
     }
-    private static void Head(Table t, params string[] text)
+    internal static void Head(Table t, params string[] text)
     {
         var r = Cells(t, text);
         r.HeadingFormat = true; r.Format.Font.Bold = true; r.Shading.Color = Grey;
     }
-    private static Row Pair(Table t, string name, string value)
+    internal static Row Pair(Table t, string name, string value)
     {
         var r = Cells(t, name, value);
         r.Cells[0].Format.Font.Color = Color.FromRgb(90, 95, 105);
         return r;
     }
+    internal static void Bullet(Section s, string text)
+    {
+        var p = s.AddParagraph("•\t" + text);
+        p.Format.LeftIndent = "5mm"; p.Format.FirstLineIndent = "-5mm"; p.Format.TabStops.AddTabStop("5mm");
+    }
+    internal static void Box(Section s, bool good, string title, string text) => Box(s, good ? Green : Red, title, text);
     private static void Box(Section s, Color color, string title, string text)
     {
         var p = s.AddParagraph();

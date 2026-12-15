@@ -79,14 +79,14 @@ public sealed class NodeReport
     public Func<BeamOverColumn, (double Beam, double Column)>? BarLengths { get; set; }
 
     /// <summary>Reads the loads from Robot and returns the calculation, which can run on another thread.</summary>
-    public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName)
+    public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName, double elementSize)
     {
         if (Design is not CapPlateResult { HasFem: true, Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
             throw new InvalidOperationException("There is no FEM for this connection.");
         string ccx = CalculixRunner.DefaultPath;
         if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
         var lengths = BarLengths(joint);
-        var size = CapPlateFem.Size(d.Members, d.Geometry, lengths.Beam, lengths.Column);
+        var size = CapPlateFem.Size(d.Members, d.Geometry, lengths.Beam, lengths.Column, elementSize);
         var loads = ReadCuts(joint, caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(d.Members, d.Geometry, size));
         return (progress, cancel) =>
         {
@@ -111,15 +111,28 @@ public sealed class NodeReport
     public string ModelFile { get; set; } = "";
     public string RobotVersion { get; set; } = "";
 
+    /// <summary>Writes the PDF that shows how the FEM was solved, step by step.</summary>
+    public void ExportFemPdf(string path)
+    {
+        if (Design is null || Fem is null) throw new InvalidOperationException("Run the FEM first.");
+        FemReport.Save(path, Design, Info(), Fem);
+    }
+    public string FemPdfFileName() => PdfFileName().Replace(".pdf", " - FEM steps.pdf");
+
     /// <summary>Writes the PDF report of the design on screen.</summary>
     public void ExportPdf(string path)
     {
-        if (Design is null || Node is null) throw new InvalidOperationException("There is no connection design to export.");
+        if (Design is null) throw new InvalidOperationException("There is no connection design to export.");
+        ConnectionReport.Save(path, Design, Info(), Fem);
+    }
+
+    private ReportInfo Info()
+    {
         var version = typeof(NodeReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
         int plus = version.IndexOf('+');   // version+git commit
         if (plus >= 0) version = version.Substring(0, plus) + ", commit " + version.Substring(plus + 1, Math.Min(7, version.Length - plus - 1));
-        ConnectionReport.Save(path, Design, new ReportInfo(ProjectName, ModelFile, Node.Value, DateTime.Now, RobotVersion, version,
-            Environment.UserName, Edited, Warnings.ToList()), Fem);
+        return new ReportInfo(ProjectName, ModelFile, Node ?? 0, DateTime.Now, RobotVersion, version,
+            Environment.UserName, Edited, Warnings.ToList());
     }
 
     public string PdfFileName()

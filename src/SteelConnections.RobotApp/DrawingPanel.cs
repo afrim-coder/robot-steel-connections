@@ -30,6 +30,7 @@ public sealed class DrawingPanel : Control
     private CapPlateFemResult? _fem;
     private FemMap _map;
     private double _scale;
+    private bool _smooth = true;
 
     public DrawingPanel()
     {
@@ -52,21 +53,21 @@ public sealed class DrawingPanel : Control
     private int Solid => _flat.Count;
 
     /// <summary>Shows FEM results instead of the plain 3D view; null goes back to the plain one.</summary>
-    public void ShowFem(CapPlateFemResult? fem, FemMap map, double scale)
+    public void ShowFem(CapPlateFemResult? fem, FemMap map, double scale, bool smooth)
     {
         if (fem != null && _fem is null) _enlarged = Solid;   // new results: show them large
         else if (fem is null && _fem != null) _enlarged = -1;
-        (_fem, _map, _scale) = (fem, map, scale);
+        (_fem, _map, _scale, _smooth) = (fem, map, scale, smooth);
         Invalidate();
     }
 
-    private ((CapPlateFemResult, FemMap, double, double, double, int, bool) For, Core.Drawing.View View)? _drawn;
+    private ((CapPlateFemResult, FemMap, double, double, double, int, bool, bool) For, Core.Drawing.View View)? _drawn;
     private Core.Drawing.View View3D(Rectangle cell)
     {
         if (_fem is null) return _design!.View3D(_yaw, _pitch);
-        var key = (_fem, _map, _yaw, _pitch, _scale, Math.Max(cell.Width, 200), _drag != null);
-        if (_drawn?.For != key) _drawn = (key, FemPlot.Create(_fem, _map, _yaw, _pitch, _scale, key.Item6, key.Item7));
-        return _drawn.Value.View;
+        var key = (_fem, _map, _yaw, _pitch, _scale, Math.Max(cell.Width, 200), _drag != null, _smooth);
+        if (_drawn?.For != key) _drawn = (key, FemPlot.Create(_fem, _map, _yaw, _pitch, _scale, key.Item6, key.Item7, _smooth));
+        return _drawn!.Value.View;
     }
 
     private Rectangle Cell(int i)

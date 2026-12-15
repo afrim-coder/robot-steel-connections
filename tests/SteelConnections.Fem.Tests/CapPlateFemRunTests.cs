@@ -83,13 +83,15 @@ public class CapPlateFemRunTests
         string dir = Path.Combine(AppContext.BaseDirectory, "fem-node22-" + scale + string.Concat(new[] { "CASE", "LOAD", "FITTED", "MU" }.Select(v => Environment.GetEnvironmentVariable("FEM_" + v))));
         var (Members, Geometry) = Variant(Environment.GetEnvironmentVariable("FEM_CASE"));
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
-        var size = CapPlateFem.Size(Members, Geometry, 2257, 3000) with { ElementSize = scale, FittedBolts = Environment.GetEnvironmentVariable("FEM_FITTED") == "fitted" };
+        var size = CapPlateFem.Size(Members, Geometry, 2257, 3000, scale) with { FittedBolts = Environment.GetEnvironmentVariable("FEM_FITTED") == "fitted" };
         var loads = Loads(Environment.GetEnvironmentVariable("FEM_LOAD"));
         double mu = double.Parse(Environment.GetEnvironmentVariable("FEM_MU") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
         var r = CapPlateFem.Run(Members, Geometry, size, loads, SteelConnections.Core.Codes.NationalAnnex.Netherlands, CalculixRunner.DefaultPath, dir, friction: mu);
         _out.WriteLine($"{r.Seconds:0} s, {r.Model.Mesh.Elements.Count} elements, load {r.LoadFactor:P1} {r.StopReason}");
         _out.WriteLine($"u {r.MaxDisplacement:0.00} mm, stress {r.MaxStress:0.0} in {r.MaxStressPart}, strain {r.MaxPlasticStrain:P2} in {r.MaxStrainPart}");
         _out.WriteLine($"column {r.ColumnReaction / 1e3:0.00} kN, Robot {r.RobotColumnForce / 1e3:0.00} kN, error {r.EquilibriumError:P2}");
+        foreach (var t in r.Steps)
+            _out.WriteLine($"step {t.Number}: {t.Load:P1}, {t.Iterations} rounds, {t.Cuts} cuts, u {t.MaxDisplacement:0.00}, stress {t.MaxStress:0.0} {t.MaxStressPart}, strain {t.MaxPlasticStrain:P2} {t.MaxStrainPart}, bolt {t.MaxBoltTension / 1e3:0.0} / {t.MaxBoltShear / 1e3:0.0} kN");
         foreach (var (load, bolts) in r.BoltSteps)
             _out.WriteLine($"{load:P0} " + string.Join("  ", bolts.Select(b => $"[{b.X:0},{b.Y:0}] N {b.Axial / 1e3:0.0} Vx {b.ShearX / 1e3:0.0} Vy {b.ShearY / 1e3:0.0}")));
         if (mu == 0)
@@ -107,6 +109,10 @@ public class CapPlateFemRunTests
         }
         if (loads.Column.Fz != Node22().Column.Fz) return;
         Assert.InRange(r.EquilibriumError, -0.02, 0.02);
+        var shown = r.Steps.Single(t => t.Load > r.LoadFactor - 1e-6 && t.Load < r.LoadFactor + 1e-6);
+        Assert.Equal(r.MaxStress, shown.MaxStress, 6);
+        Assert.Equal(r.MaxPlasticStrain, shown.MaxPlasticStrain, 9);
+        Assert.Equal(r.MaxDisplacement, shown.MaxDisplacement, 9);
         Assert.True(r.MaxStress < 375);
     }
 }

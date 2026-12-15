@@ -33,12 +33,15 @@ public sealed class NodeForcesForm : Form
     private readonly TabPage _checksPage = new("Checks") { BackColor = SystemColors.Window }, _femPage = new("FEM results") { BackColor = SystemColors.Window },
         _forcesPage = new("Forces at node") { BackColor = SystemColors.Window };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 0, 0, 0) };
-    private readonly List<Button> _exports = new(), _runs = new(), _stops = new();
+    private readonly List<Button> _exports = new(), _femExports = new(), _runs = new(), _stops = new();
     private readonly ComboBox _case = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
     private readonly RadioButton _showDisplacement = new() { Text = "Displacement", AutoSize = true }, _showStress = new() { Text = "Stress", AutoSize = true, Checked = true },
         _showStrain = new() { Text = "Plastic strain", AutoSize = true };
     private readonly ComboBox _scale = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 70 };
     private readonly CheckBox _showFem = new() { Text = "Show FEM", AutoSize = true, Checked = true };
+    private readonly CheckBox _smooth = new() { Text = "Smooth colours", AutoSize = true, Checked = true };
+    private static readonly (string Name, double Size)[] Meshes = { ("Fine, 8 mm", 8), ("Normal, 12 mm", 12), ("Preview, 15 mm", 15) };
+    private readonly ComboBox _mesh = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 125 };
     private NodeReport _report = NodeReport.Problem("");
     private CancellationTokenSource? _running;
 
@@ -82,23 +85,27 @@ public sealed class NodeForcesForm : Form
 
     private void BuildRibbon()
     {
-        Button Export() { var b = RibbonGroup.Button("Export PDF", Icons.Pdf, ExportPdf); _exports.Add(b); return b; }
+        Button Export() { var b = RibbonGroup.Button("Export PDF", Icons.Pdf, () => ExportPdf(_report.PdfFileName(), _report.ExportPdf)); _exports.Add(b); return b; }
+        Button ExportFem() { var b = RibbonGroup.Button("FEM report", Icons.Pdf, () => ExportPdf(_report.FemPdfFileName(), _report.ExportFemPdf)); b.Enabled = false; _femExports.Add(b); return b; }
         Button Run() { var b = RibbonGroup.Button("Run FEM", Icons.Fem, RunFem); _runs.Add(b); return b; }
         Button Stop() { var b = RibbonGroup.Button("Stop", Icons.Stop, StopFem); b.Enabled = false; _stops.Add(b); return b; }
         RibbonGroup Node() => new RibbonGroup("Node").Big(RibbonGroup.Button("Read node", Icons.Node, Reload)).Done();
-        RibbonGroup Report() => new RibbonGroup("Report").Big(Export()).Big(RibbonGroup.Button("Copy", Icons.Copy, () => Clipboard.SetText(_report.ToText()))).Done();
+        RibbonGroup Report() => new RibbonGroup("Report").Big(Export()).Big(ExportFem()).Big(RibbonGroup.Button("Copy", Icons.Copy, () => Clipboard.SetText(_report.ToText()))).Done();
 
         _scale.Items.AddRange(new object[] { "Auto", "× 1", "× 5", "× 10", "× 20", "× 50" });
         _scale.SelectedIndex = 0;
+        _mesh.Items.AddRange(Meshes.Select(m => (object)m.Name).ToArray());
+        _mesh.SelectedIndex = 0;
         _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Done(),
             _designGroup.Big(RibbonGroup.Button("Reset", Icons.Reset, ResetDesign)).Done(),
             new RibbonGroup("FEM").Big(Run()).Done(), Report());
         _ribbon.AddPage("FEM", Node(), new RibbonGroup("Calculation").Big(Run()).Big(Stop()).Done(),
-            new RibbonGroup("Load combination").Wide(_case).Done(),
-            new RibbonGroup("Show in colour").Wide(_showStress).Wide(_showStrain).Wide(_showDisplacement).Wide(_showFem).Done(),
+            new RibbonGroup("Load combination").Wide(_case).Field("Mesh", _mesh).Done(),
+            new RibbonGroup("Show in colour").Wide(_showStress).Wide(_showStrain).Wide(_showDisplacement).Wide(_showFem).Wide(_smooth).Done(),
             new RibbonGroup("Deformed shape").Field("Enlarge", _scale).Done(), Report());
         foreach (var r in new[] { _showDisplacement, _showStress, _showStrain }) r.CheckedChanged += (_, _) => { if (r.Checked) ShowFem(); };
         _showFem.CheckedChanged += (_, _) => ShowFem();
+        _smooth.CheckedChanged += (_, _) => ShowFem();
         _scale.SelectedIndexChanged += (_, _) => ShowFem();
     }
 
@@ -189,7 +196,7 @@ public sealed class NodeForcesForm : Form
         var cancel = _running = new CancellationTokenSource();
         Busy(true);
         _tabs.SelectedTab = _femPage;
-        _drawing.ShowFem(null, FemMap.Stress, 0);
+        _drawing.ShowFem(null, FemMap.Stress, 0, true);
         _fem.Rows.Clear();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double load = 0;
@@ -198,7 +205,7 @@ public sealed class NodeForcesForm : Form
         timer.Start();
         try
         {
-            var job = report.PrepareFem((string?)_case.SelectedItem ?? report.GoverningCase);   // reads Robot, so on this thread
+            var job = report.PrepareFem((string?)_case.SelectedItem ?? report.GoverningCase, Meshes[_mesh.SelectedIndex].Size);   // reads Robot, so on this thread
             var result = await Task.Run(() => job(p => load = p, cancel.Token), cancel.Token);
             if (cancel.IsCancellationRequested || IsDisposed) return;
             report.Fem = result;
@@ -230,6 +237,7 @@ public sealed class NodeForcesForm : Form
     {
         foreach (var b in _runs) b.Enabled = !busy && _report.CanRunFem;
         foreach (var b in _stops) b.Enabled = busy;
+        foreach (var b in _femExports) b.Enabled = !busy && _report.Fem != null;
     }
 
     private void ShowFemTable()
@@ -245,25 +253,25 @@ public sealed class NodeForcesForm : Form
     {
         var map = _showDisplacement.Checked ? FemMap.Displacement : _showStrain.Checked ? FemMap.PlasticStrain : FemMap.Stress;
         double scale = _scale.SelectedIndex <= 0 ? 0 : double.Parse(((string)_scale.SelectedItem).Substring(2));
-        _drawing.ShowFem(_showFem.Checked ? _report.Fem : null, map, scale);
+        _drawing.ShowFem(_showFem.Checked ? _report.Fem : null, map, scale, _smooth.Checked);
     }
 
     // ---- report
 
-    private void ExportPdf()
+    private void ExportPdf(string name, Action<string> save)
     {
         string folder = "";
         try { folder = Path.GetDirectoryName(_report.ModelFile) ?? ""; } catch (ArgumentException) { }
         using var dialog = new SaveFileDialog
         {
-            Filter = "PDF file (*.pdf)|*.pdf", FileName = _report.PdfFileName(), RestoreDirectory = true,
+            Filter = "PDF file (*.pdf)|*.pdf", FileName = name, RestoreDirectory = true,
             InitialDirectory = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
             UseWaitCursor = true;
-            _report.ExportPdf(dialog.FileName);
+            save(dialog.FileName);
             Status("Saved: " + dialog.FileName, false);
             RunLog.Append("PDF saved: " + dialog.FileName);
         }
