@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using SteelConnections.Core.Bolts;
+using SteelConnections.Core.Codes;
+using SteelConnections.Core.Components;
+using SteelConnections.Core.Members;
+using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Welds;
+
+namespace SteelConnections.Core.Connections.CapPlate;
+
+/// <summary>
+/// All ULS checks for a column cap plate under a continuous beam, for one set of forces.
+/// Check names are stable so the governing combination can be selected per check.
+/// </summary>
+public static class CapPlateChecks
+{
+    public static IEnumerable<CheckResult> Detailing(CapPlateMembers mem, CapPlateGeometry g)
+    {
+        double d0 = g.Bolt.D0;
+        var beam = mem.Beam;
+        yield return Detail("Detailing: plate end distance e1", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, g.E1);
+        yield return Detail("Detailing: plate edge distance e2", "EN 1993-1-8 Table 3.3", "e2 ≥ 1.2·d0", 1.2 * d0, g.E2Plate);
+        yield return Detail("Detailing: beam flange edge distance", "EN 1993-1-8 Table 3.3", "(b − g)/2 ≥ 1.2·d0", 1.2 * d0, (beam.B - g.G) / 2);
+        yield return Detail("Detailing: bolt gauge g", "EN 1993-1-8 Table 3.3", "g ≥ 2.4·d0", 2.4 * d0, g.G);
+        yield return Detail("Detailing: bolt pitch p", "EN 1993-1-8 Table 3.3", "p ≥ 2.2·d0", 2.2 * d0, g.P);
+        double clearCol = mem.Column.H + 2 * g.ColumnWeldThroat * Math.Sqrt(2) + g.Bolt.Dm;
+        yield return Detail("Detailing: bolts clear of column weld", "Fabrication",
+            "p ≥ hcol + 2·a·√2 + dm (spanner/nut clearance)", clearCol, g.P);
+        double clearWeb = beam.Tw + 2 * beam.R + g.Bolt.Dm;
+        yield return Detail("Detailing: bolts clear of beam root radius", "Fabrication",
+            "g ≥ tw + 2r + dm", clearWeb, g.G);
+        if (g.Stiffeners is { } st)
+            yield return Detail("Detailing: stiffener outstand", "Fabrication",
+                "2·bs + tw ≤ b", 2 * st.Bs + beam.Tw, beam.B);
+    }
+
+    public static IEnumerable<CheckResult> Run(CapPlateMembers mem, CapPlateGeometry g, CapPlateForces f, NationalAnnex na)
+    {
+        var beam = mem.Beam;
+        var col = mem.Column;
+        double fyBeamF = mem.BeamSteel.Fy(beam.Tf), fyBeamW = mem.BeamSteel.Fy(beam.Tw);
+        double fuBeamF = mem.BeamSteel.Fu(beam.Tf);
+        double fyPlate = g.PlateSteel.Fy(g.Tp), fuPlate = g.PlateSteel.Fu(g.Tp);
+        var bolt = new BoltResistance(g.Bolt, g.BoltGrade, na);
+
+        // ---- Bolt forces (rigid plate, conservative lever arms between bolt lines; compression ignored as relief)
+        double ftFromN = Math.Max(0, f.NColumn) / 4;
+        double ftFromMy = Math.Abs(f.MAboutY) / (2 * g.P);
+        double ftFromMx = Math.Abs(f.MAboutX) / (2 * g.G);
+        double ftEd = ftFromN + ftFromMy + ftFromMx;
+        double fvEd = Math.Sqrt(f.Vx * f.Vx + f.Vy * f.Vy) / 4;
+
+        yield return bolt.Tension(ftEd);
+        yield return bolt.Shear(fvEd);
+        yield return bolt.CombinedShearTension(fvEd, ftEd);
+        yield return Rename(bolt.PunchingShear(ftEd, g.Tp, fuPlate), "Punching shear, cap plate");
+        yield return Rename(bolt.PunchingShear(ftEd, beam.Tf, fuBeamF), "Punching shear, beam flange");
+
+        // Bearing: shear direction varies by combination, so take the smaller edge/pitch values (corner bolt).
+        var platePos = new BoltPosition(true, true, Math.Min(g.E1, g.E2Plate), Math.Min(g.E1, g.E2Plate),
+            Math.Min(g.P, g.G), Math.Min(g.P, g.G));
+        double eBeam = (beam.B - g.G) / 2;
+        var beamPos = new BoltPosition(true, true, eBeam, eBeam, Math.Min(g.P, g.G), Math.Min(g.P, g.G));
+        yield return Rename(bolt.Bearing(fvEd, g.Tp, fuPlate, platePos), "Bearing, cap plate");
+        yield return Rename(bolt.Bearing(fvEd, beam.Tf, fuBeamF, beamPos), "Bearing, beam flange");
+
+        // ---- T-stubs: one bolt row (2 bolts) per T-stub
+        double ftRdRow = 2 * bolt.Tension(0).Rd;
+        double rowForce = 2 * ftEd;
+
+        double mPlate = (g.P - col.H) / 2 - 0.8 * g.ColumnWeldThroat * Math.Sqrt(2);
+        if (mPlate > 0)
+        {
+            double leffPlate = Math.Min(g.Bp, 2 * TStub.LeffPerBolt(mPlate, g.E1, g.Bp / 2));
+            yield return TStub.Resistance("Cap plate in bending", leffPlate, g.Tp, fyPlate, mPlate, g.E1, ftRdRow, rowForce, na);
+        }
+
+        double mFlange = (g.G - beam.Tw) / 2 - 0.8 * beam.R;
+        if (mFlange > 0)
+        {
+            double leffFlange = Math.Min(2 * Math.PI * mFlange, 4 * mFlange + 1.25 * eBeam);
+            yield return TStub.Resistance("Beam flange in bending", leffFlange, beam.Tf, fyBeamF, mFlange, eBeam, ftRdRow, rowForce, na);
+        }
+
+        // ---- Column-to-plate weld (simplified method), weld lines on the column's outer faces
+        var weld = new FilletWeld(mem.ColumnSteel, Math.Min(col.T, g.Tp), na);
+        double L = col.Perimeter;
+        double iY = 2 * col.B * Math.Pow(col.H / 2, 2) + 2 * Math.Pow(col.H, 3) / 12;  // bending in beam plane
+        double iX = 2 * col.H * Math.Pow(col.B / 2, 2) + 2 * Math.Pow(col.B, 3) / 12;  // bending across
+        double wY = iY / (col.H / 2), wX = iX / (col.B / 2);
+        double nForWeld = f.NColumn > 0 ? f.NColumn : (g.ContactBearing ? 0 : -f.NColumn);
+        double fPerp = nForWeld / L + Math.Abs(f.MAboutY) / wY + Math.Abs(f.MAboutX) / wX;
+        double fPar = Math.Sqrt(f.Vx * f.Vx + f.Vy * f.Vy) / L;
+        double fw = Math.Sqrt(fPerp * fPerp + fPar * fPar);
+        yield return Rename(weld.Simplified(fw, g.ColumnWeldThroat), "Column to cap plate weld");
+
+        // ---- Beam web under the column force
+        double fWeb = Math.Max(0, -f.NColumn);
+        double eta1 = Math.Abs(f.MBeam) / (fyBeamF * beam.WplY / na.GammaM0);
+        if (g.Stiffeners is { } st)
+        {
+            foreach (var c in st.Checks(beam, fyBeamW, g.PlateSteel.Fy(st.Ts), fWeb, na)) yield return c;
+            var stWeld = new FilletWeld(mem.BeamSteel, Math.Min(beam.Tw, st.Ts), na);
+            double lw = 4 * (beam.Hw - 2 * st.Snipe);
+            yield return Rename(stWeld.Simplified(fWeb / lw, g.StiffenerWeldThroat), "Stiffener to web welds");
+        }
+        else
+        {
+            double ss = Math.Min(g.Lp, col.H + 2 * g.Tp);
+            var web = WebTransverseForce.Resistance(beam, fyBeamW, fyBeamF, ss, fWeb, na);
+            yield return web;
+            yield return WebTransverseForce.Interaction(eta1, web.Utilization);
+        }
+
+        // Beam bending at the support is a member check, reported for information so it is not missed.
+        yield return new CheckResult("Beam bending at the support (member check)", "EN 1993-1-1 §6.2.5",
+            "Mpl,Rd = Wpl,y · fy / γM0 (no V-reduction, no LTB)",
+            $"{beam.WplY / 1e3:0.#}e3 · {fyBeamF:0} / {na.GammaM0:0.00}",
+            Math.Abs(f.MBeam), beam.WplY * fyBeamF / na.GammaM0, "N·mm");
+    }
+
+    private static CheckResult Detail(string name, string clause, string rule, double required, double provided) =>
+        new(name, clause, rule, $"required {required:0.#} mm, provided {provided:0.#} mm", required, provided, "mm");
+
+    private static CheckResult Rename(CheckResult c, string prefix) => c with { Name = $"{prefix}: {c.Name}" };
+}
