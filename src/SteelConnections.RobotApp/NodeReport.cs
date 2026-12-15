@@ -140,7 +140,7 @@ public sealed class NodeReport
     {
         if (Design is null) return "";
         var c = Design.Critical;
-        var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x))).Where(x => !x.Passes).Select(x => x.Name).ToList();
+        var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x)).OrderByDescending(x => x.Utilization)).Where(x => !x.Passes).Select(x => x.Name).ToList();
         return (failed.Count == 0 ? "CONNECTION PASSES" : "CONNECTION FAILS" + (Edited ? "" : ", no passing design found, closest one shown")
                 + ": " + failed[0] + (failed.Count > 1 ? $" and {failed.Count - 1} more" : ""))
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")

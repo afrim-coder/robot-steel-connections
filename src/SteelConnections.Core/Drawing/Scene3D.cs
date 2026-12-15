@@ -70,18 +70,25 @@ internal sealed class Scene3D
         Face(e, x * -1, y * -1, tone);
         Face(e, y * -1, z * -1, tone); Face(e, z * -1, x * -1, tone);
     }
-    public void Prism(double cx, double cy, double r, int sides, double z0, double z1, Tone tone)
+    /// <summary>Round or hexagonal part standing upright.</summary>
+    public void Prism(double cx, double cy, double r, int sides, double z0, double z1, Tone tone) =>
+        Prism(new V3(cx, cy, 0), new V3(1, 0, 0), new V3(0, 1, 0), new V3(0, 0, 1), r, sides, z0, z1, tone);
+    /// <summary>The same lying along y.</summary>
+    public void PrismY(double cx, double cz, double r, int sides, double y0, double y1, Tone tone) =>
+        Prism(new V3(cx, 0, cz), new V3(0, 0, 1), new V3(1, 0, 0), new V3(0, 1, 0), r, sides, y0, y1, tone);
+
+    private void Prism(V3 centre, V3 u, V3 w, V3 axis, double r, int sides, double from, double to, Tone tone)   // u × w = axis
     {
         var ring = Enumerable.Range(0, sides).Select(i => 2 * Math.PI * i / sides)
-            .Select(a => new V3(cx + r * Math.Cos(a), cy + r * Math.Sin(a), 0)).ToList();
+            .Select(a => centre + u * (r * Math.Cos(a)) + w * (r * Math.Sin(a))).ToList();
         for (int i = 0; i < sides; i++)
-            Face(ring[i] + new V3(0, 0, z0), ring[(i + 1) % sides] - ring[i], new V3(0, 0, z1 - z0), tone);
-        foreach (bool top in new[] { true, false })
+            Face(ring[i] + axis * from, ring[(i + 1) % sides] - ring[i], axis * (to - from), tone);
+        foreach (int end in new[] { 1, -1 })
         {
-            if ((top ? _toEye.Z : -_toEye.Z) <= 1e-6) continue;
-            double z = top ? z1 : z0;
-            var cap = new Polygon(ring.Select(p => S(p + new V3(0, 0, z))).ToList(), tone, Stroke.Solid, 0.55 + 0.45 * Math.Max(0, (top ? 1 : -1) * _light.Z));
-            _faces.Add((new V3(cx, cy, z).Dot(_toEye) + 1, new List<Primitive> { cap }));
+            if (end * axis.Dot(_toEye) <= 1e-6) continue;
+            V3 move = axis * (end > 0 ? to : from);
+            var cap = new Polygon(ring.Select(p => S(p + move)).ToList(), tone, Stroke.Solid, 0.55 + 0.45 * Math.Max(0, end * axis.Dot(_light)));
+            _faces.Add(((centre + move).Dot(_toEye) + 1 + Bias, new List<Primitive> { cap }));
         }
     }
 

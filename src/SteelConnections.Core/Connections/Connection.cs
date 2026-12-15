@@ -26,6 +26,7 @@ public static class ConnectionTypes
     {
         new CapPlate.CapPlateType(),
         new BasePlate.BasePlateType(),
+        new FinPlate.FinPlateType(),
     };
 }
 

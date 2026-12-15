@@ -29,7 +29,7 @@ public sealed record FinPlateGeometry(
     double E2Beam,            // bolt line to secondary beam end (horizontal)
     double E2Plate,           // bolt line to plate free edge (horizontal)
     double WeldThroat,
-    double NotchTop, double NotchBottom, double NotchLength)
+    double NotchTop, double NotchBottom, double NotchLength) : IConnectionGeometry
 {
     public double Hp => (Rows - 1) * P1 + 2 * E1Plate;
     public double Z => Gap + E2Beam;

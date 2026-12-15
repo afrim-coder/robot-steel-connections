@@ -3,6 +3,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.BasePlate;
 using SteelConnections.Core.Connections.CapPlate;
+using SteelConnections.Core.Connections.FinPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using Xunit;
@@ -25,6 +26,12 @@ public class ConnectionTypeTests
         Bar(21, true, 0, -1, 0, Hea200, -0.335, 0, 278.207, -182.469, 0, cases),
     });
     internal static JointInfo Node14() => new(14, new[] { Bar(7, false, 0, 0, -1, Shs, -141.6, 0, -0.5, -1.4), Bar(15, true, 0, -1, 0, Hea200, -0.5, 0, 141.6, -1.4) });
+    /// <summary>Bar 21 ends against bar 18, which runs past the node.</summary>
+    internal static JointInfo Node20() => new(20, new[]
+    {
+        Bar(18, true, -1, 0, 0, Hea200, -2.5, -0.1, -59.1, 88.5, -0.2), Bar(18, false, 1, 0, 0, Hea200, -2.5, 0.2, 129.6, 88.3, -0.2),
+        Bar(21, false, 0, 1, 0, Hea200, -0.3, 0, -188.6, -0.7),
+    });
     internal static JointInfo Node21() => new(21, new[] { Bar(11, true, 0, 0, 1, Shs, -489.8, 0.4, -2.2, 0) }, "Pinned");
 
     [Fact]
@@ -33,6 +40,7 @@ public class ConnectionTypeTests
         Assert.Equal("Cap plate", Fits(Node22()));
         Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
+        Assert.Equal("Fin plate", Fits(Node20()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air
         static string Fits(JointInfo j) => string.Join(", ", ConnectionTypes.All.Where(t => t.TryCreate(j, out _) != null).Select(t => t.Name));
     }
@@ -53,6 +61,24 @@ public class ConnectionTypeTests
     }
 
     [Fact]
+    public void A_beam_into_a_beam_takes_the_shear_of_the_one_that_ends()
+    {
+        var c = (FinPlateCase)new FinPlateType().TryCreate(Node20(), out _)!;
+        Assert.Equal((21, 18), (c.Joint.Secondary.Bar, c.Joint.Primary.Bar));
+        Assert.Equal(188.6e3, System.Math.Abs(Assert.Single(c.EndForces).V), 1.0);
+        Assert.Empty(c.Warnings);   // shears balance, hardly any moment
+        var d = c.Design(NationalAnnex.Netherlands);
+        Assert.False(d.Passes);
+        Assert.Contains(d.Warnings, w => w.Contains("doubler"));
+        Assert.Equal(2, d.Views().Count);
+        Assert.NotEmpty(d.View3D().Primitives);
+
+        var skew = Node20() with { Members = Node20().Members.Take(2).Append(Bar(21, true, 0.5, 0.866, 0, Hea200, 0, 0, -188.6, 0)).ToArray() };
+        Assert.Null(new FinPlateType().TryCreate(skew, out string why));
+        Assert.Contains("60", why);
+    }
+
+    [Fact]
     public void Every_refusal_says_why() =>
         Assert.All(ConnectionTypes.All.SelectMany(t => new[] { Node21() with { Support = null }, Node22() with { Members = Node22().Members.Take(1).ToArray() } }
             .Select(j => (Found: t.TryCreate(j, out string why), Why: why))), r => { Assert.Null(r.Found); Assert.NotEqual("", r.Why); });
@@ -62,9 +88,10 @@ public class ConnectionTypeTests
     [InlineData(22)]
     [InlineData(21)]
     [InlineData(14)]
+    [InlineData(20)]
     public void Ribbon_values_give_the_same_geometry(int node)
     {
-        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), _ => Node21() }, out _)).First(x => x != null)!;
+        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), 20 => Node20(), _ => Node21() }, out _)).First(x => x != null)!;
         var d = c.Design(NationalAnnex.Netherlands);
         var fields = c.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(d.Geometry, c.Geometry(fields));
