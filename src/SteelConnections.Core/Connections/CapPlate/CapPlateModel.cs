@@ -44,7 +44,8 @@ public sealed record CapPlateMembers(
 /// <param name="MAboutY">Column moment bending in the beam's plane (vector along y): resisted with lever p.</param>
 /// <param name="MAboutX">Column moment bending across the beam (vector along x): resisted with lever g.</param>
 /// <param name="MBeam">Largest beam moment at the node (either side), for the web interaction check.</param>
+/// <param name="VBeam">Largest beam shear Vz at the node (either side), for the moment-shear interaction.</param>
 /// <param name="NBeam">Beam axial force at the node (abs max of both sides), currently informational.</param>
 public sealed record CapPlateForces(
     string CaseName, double NColumn, double Vx, double Vy, double MAboutY, double MAboutX,
-    double MBeam, double NBeam = 0);
+    double MBeam, double VBeam = 0, double NBeam = 0);

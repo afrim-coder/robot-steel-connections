@@ -100,7 +100,20 @@ public static class CapPlateChecks
         double eta1 = Math.Abs(f.MBeam) / (fyBeamF * beam.WplY / na.GammaM0);
         if (g.Stiffeners is { } st)
         {
-            foreach (var c in st.Checks(beam, fyBeamW, g.PlateSteel.Fy(st.Ts), fWeb, na)) yield return c;
+            // Only the part of each stiffener under the column footprint takes load by direct contact.
+            double contactWidth = Math.Min(st.Bs - st.Snipe, col.B / 2 - beam.Tw / 2);
+            foreach (var c in st.Checks(beam, fyBeamW, g.PlateSteel.Fy(st.Ts), fWeb, na, contactWidth)) yield return c;
+
+            // Spread of the column force from the SHS walls through cap plate and flange (1:1) into web + stiffeners.
+            double spread = col.H + 2 * (g.Tp + beam.Tf + beam.R);
+            double webPart = beam.Tw * Math.Min(spread, g.Lp + 2 * (beam.Tf + beam.R));
+            double stiffPart = 2 * contactWidth * st.Ts;
+            double fyS = g.PlateSteel.Fy(st.Ts);
+            double spreadRd = (webPart * fyBeamW + stiffPart * fyS) / na.GammaM0;
+            yield return new CheckResult("Load spread into web + stiffeners", "EN 1993-1-8 §6.2.6.2 (by analogy), EN 1993-1-5 §3.2.3",
+                "FRd = (tw · ℓspread · fyw + 2 · bc · ts · fys) / γM0,  ℓspread = hcol + 2(tp + tf + r)",
+                $"ℓspread = {spread:0} mm, bc = {contactWidth:0} mm → ({beam.Tw:0.#} · {Math.Min(spread, g.Lp + 2 * (beam.Tf + beam.R)):0} · {fyBeamW:0} + 2 · {contactWidth:0} · {st.Ts:0} · {fyS:0}) / {na.GammaM0:0.00}",
+                fWeb, spreadRd, "N");
             var stWeld = new FilletWeld(mem.BeamSteel, Math.Min(beam.Tw, st.Ts), na);
             double lw = 4 * (beam.Hw - 2 * st.Snipe);
             yield return Rename(stWeld.Simplified(fWeb / lw, g.StiffenerWeldThroat), "Stiffener to web welds");
@@ -114,10 +127,15 @@ public static class CapPlateChecks
         }
 
         // Beam bending at the support is a member check, reported for information so it is not missed.
-        yield return new CheckResult("Beam bending at the support (member check)", "EN 1993-1-1 §6.2.5",
-            "Mpl,Rd = Wpl,y · fy / γM0 (no V-reduction, no LTB)",
-            $"{beam.WplY / 1e3:0.#}e3 · {fyBeamF:0} / {na.GammaM0:0.00}",
-            Math.Abs(f.MBeam), beam.WplY * fyBeamF / na.GammaM0, "N·mm");
+        double vplRd = beam.AvZ * fyBeamW / Math.Sqrt(3) / na.GammaM0;
+        double vRatio = Math.Abs(f.VBeam) / vplRd;
+        double rho = vRatio > 0.5 ? Math.Pow(2 * vRatio - 1, 2) : 0;
+        double aw = beam.Hw * beam.Tw;
+        double wRed = beam.WplY - rho * aw * aw / (4 * beam.Tw);
+        yield return new CheckResult("Beam bending at the support (member check)", "EN 1993-1-1 §6.2.5, §6.2.8",
+            "My,V,Rd = (Wpl,y − ρ · Aw² / (4tw)) · fy / γM0,  ρ = (2VEd/Vpl,Rd − 1)² if VEd > 0.5Vpl,Rd (no LTB)",
+            $"VEd/Vpl,Rd = {vRatio:0.###}, ρ = {rho:0.###} → ({beam.WplY / 1e3:0.#}e3 − {rho:0.###} · {aw:0}² / (4 · {beam.Tw:0.#})) · {fyBeamF:0} / {na.GammaM0:0.00}",
+            Math.Abs(f.MBeam), Math.Max(wRed, 0) * fyBeamF / na.GammaM0, "N·mm");
     }
 
     private static CheckResult Detail(string name, string clause, string rule, double required, double provided) =>

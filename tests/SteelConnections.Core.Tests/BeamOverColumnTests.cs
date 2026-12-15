@@ -47,6 +47,7 @@ public class BeamOverColumnTests
         Assert.Equal(mAcross, System.Math.Abs(f.MAboutX), 0);
         Assert.Equal(depthAlongBeam, input.Members.Column.H);
         Assert.Equal(182.469e6, f.MBeam, 0);
+        Assert.Equal(278.207e3, f.VBeam, 0);
     }
 
     [Fact]

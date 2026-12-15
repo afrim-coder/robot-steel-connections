@@ -48,7 +48,7 @@ public static class CapPlateDesigner
 
     /// <summary>
     /// Proposes the lightest passing geometry: bolts M16–M24 8.8, plate 10–40 mm, column weld 4–10 mm,
-    /// then web stiffeners if the unstiffened web fails. Returns the best candidate even if nothing passes,
+    /// then web stiffeners (with stiffener welds 4–8 mm) if the unstiffened web fails. Returns the best candidate even if nothing passes,
     /// so the report can show why.
     /// </summary>
     public static CapPlateDesign Design(CapPlateMembers mem, IReadOnlyList<CapPlateForces> combinations,
@@ -71,7 +71,9 @@ public static class CapPlateDesigner
         CapPlateDesign? fallback = null;
         double fallbackUtil = double.MaxValue;
 
+        double[] stiffWelds = { 4, 5, 6, 8 };
         foreach (var stiff in stiffenerOptions)
+        foreach (var aSt in stiff is null ? new double[] { 4 } : stiffWelds)
         foreach (var bName in bolts)
         foreach (var a in welds)
         foreach (var tp in tps)
@@ -81,7 +83,7 @@ public static class CapPlateDesigner
             double gauge = beam.B - 2 * e;
             double pitch = Up5(col.H + 2 * a * Math.Sqrt(2) + b.Dm);
             var geom = new CapPlateGeometry(tp, pitch + 2 * e, beam.B, plateSteel, b, BoltGrade.G8_8,
-                pitch, gauge, a, stiff, 4, contactBearing);
+                pitch, gauge, a, stiff, aSt, contactBearing);
             var d = Verify(mem, geom, combinations, na);
 
             double util = d.CriticalConnectionCheck?.Utilization ?? double.MaxValue;
@@ -91,7 +93,7 @@ public static class CapPlateDesigner
             // Score: steel volume (plate + stiffeners) plus a penalty per bolt size step and per stiffener.
             double score = geom.Lp * geom.Bp * tp
                            + (stiff is { } s ? 2 * s.Bs * s.Ts * beam.Hw + 50_000 : 0)
-                           + Array.IndexOf(bolts, bName) * 20_000 + a * 2_000;
+                           + Array.IndexOf(bolts, bName) * 20_000 + a * 2_000 + aSt * 3_000;
             if (score < bestScore) { bestScore = score; best = d; }
             break; // thicker plates with the same bolts/weld only get heavier
         }

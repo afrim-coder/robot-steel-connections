@@ -25,8 +25,7 @@ public sealed class NodeReport
 
     /// <summary>Shown with every design, so nobody takes it for a complete one.</summary>
     public const string NotIncluded =
-        "Preliminary: have an engineer check it. Not checked yet: how the column force spreads through the cap plate and beam flange " +
-        "into the web and stiffeners, shear-reduced bending and lateral buckling of the beam, and buckling of the column.";
+        "Preliminary: have an engineer check it. Not checked: lateral buckling of the beam and buckling of the column.";
 
     public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, BeamOverColumn? joint = null,
         string noJointReason = "", CapPlateDesign? design = null)
@@ -51,7 +50,8 @@ public sealed class NodeReport
         var c = Design.CriticalConnectionCheck;
         return (Design.ConnectionPasses ? "CONNECTION PASSES" : "CONNECTION FAILS: no passing design found, closest one shown")
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
-            + System.Environment.NewLine + Design.Geometry.Describe() + "."
+            + System.Environment.NewLine + Design.Geometry.Describe()
+            + (Design.Geometry.Stiffeners is null ? "" : $", stiffener welds a = {Design.Geometry.StiffenerWeldThroat:0}") + "."
             + System.Environment.NewLine + Design.Annex.Name + " annex. " + NotIncluded;
     }
 
