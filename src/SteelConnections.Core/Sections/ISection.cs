@@ -14,6 +14,9 @@ public sealed record ISection(string Name, double H, double B, double Tw, double
     public double WplY => B * Tf * (H - Tf) + Tw * Math.Pow(H - 2 * Tf, 2) / 4
                           + (4 - Math.PI) * R * R * (H / 2 - Tf - (10 - 3 * Math.PI) / (12 - 3 * Math.PI) * R);
     /// <summary>Shear area for load parallel to web, EN 1993-1-1 §6.2.6(3)a, taking η = 1.0 (conservative).</summary>
+    /// <summary>Second moment of area about y-y, mm⁴ (root fillets approximated as point areas).</summary>
+    public double Iy => (B * Math.Pow(H, 3) - (B - Tw) * Math.Pow(H - 2 * Tf, 3)) / 12
+                        + 4 * (1 - Math.PI / 4) * R * R * Math.Pow(H / 2 - Tf - 0.2234 * R, 2);
     public double AvZ => Math.Max(A - 2 * B * Tf + (Tw + 2 * R) * Tf, Hw * Tw);
 }
 
