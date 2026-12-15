@@ -25,7 +25,8 @@ public sealed record HeaderPlateGeometry(
     double NotchTop, double NotchBottom, double NotchLength,
     double SecondaryTopDrop = 0,
     double NotchStiffenerOutstand = 0, double NotchStiffenerThickness = 0,
-    double WebDoublerThickness = 0) : IConnectionGeometry   // plate welded to one side of the secondary web over the notched length
+    double WebDoublerThickness = 0,
+    double NotchStiffenerExtension = 100) : IConnectionGeometry   // stiffener/doubler length beyond the notch end   // plate welded to one side of the secondary web over the notched length
 {
     /// <summary>Horizontal plates welded to the secondary web along each notch (SCI P358 stiffened notch), outstand per side.</summary>
     public bool HasNotchStiffeners => NotchStiffenerOutstand > 0 && NotchStiffenerThickness > 0;
@@ -60,11 +61,11 @@ public static class HeaderPlateChecks
         yield return D("Detailing: edge distance e2", "EN 1993-1-8 Table 3.3", "e2 ≥ 1.2·d0", 1.2 * d0, g.E2);
         if (g.Rows > 1) yield return D("Detailing: pitch p1", "EN 1993-1-8 Table 3.3", "p1 ≥ 2.2·d0", 2.2 * d0, g.P1);
         yield return D("Detailing: gauge p3", "EN 1993-1-8 Table 3.3", "p3 ≥ 2.4·d0", 2.4 * d0, g.P3);
-        yield return D("Detailing: gauge clears secondary web and welds", "Fabrication",
-            "p3 ≥ tw2 + 2·a·√2 + dm", sec.Tw + 2 * g.WeldThroat * Math.Sqrt(2) + g.Bolt.Dm, g.P3);
+        yield return D("Detailing: gauge clears secondary web, doubler and welds", "Fabrication",
+            "p3 ≥ tw2 + 2·td + 2·a·√2 + dm", sec.Tw + 2 * g.WebDoublerThickness + 2 * g.WeldThroat * Math.Sqrt(2) + g.Bolt.Dm, g.P3);
         yield return D("Detailing: ductility, plate thickness", "SCI P358 (ductility)", "tp ≤ 0.5·d (8.8 bolts)", g.Tp, 0.5 * g.Bolt.D);
-        yield return D("Detailing: plate width fits primary clear width", "Fabrication",
-            "bp ≤ 2 · ((b1 − tw1)/2 − r1) + tw1 ... plate sits on the primary web between its flanges", g.Bp, pri.B);
+        yield return D("Detailing: plate depth for torsional restraint", "SCI P358 (partial depth end plates)",
+            "hp ≥ 0.6 · h2", 0.6 * sec.H, g.Hp);
         double top = g.PlateTopFromBeamTop + g.SecondaryTopDrop;
         yield return D("Detailing: plate clears primary top flange", "Fabrication", "plate top ≥ tf1 + r1", pri.Tf + pri.R, top);
         yield return D("Detailing: plate clears primary bottom flange", "Fabrication", "plate bottom ≤ h1 − tf1 − r1", top + g.Hp, pri.H - pri.Tf - pri.R);
@@ -128,8 +129,9 @@ public static class HeaderPlateChecks
         yield return new CheckResult("Secondary web shear at the end plate", "EN 1993-1-1 §6.2.6 (SCI P358)",
             "VRd = hp · (tw2 + td) · fy / (√3 · γM0)", $"{hp:0} · {tShear:0.#} · {fyW:0} / √3", v, hp * tShear * fyW / (Math.Sqrt(3) * na.GammaM0), "N");
         var weld = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, g.Tp), na);
-        // Without doubler: web welded both sides. With doubler: web far side + doubler both sides = 3 weld lines.
-        double lw = (g.WebDoublerThickness > 0 ? 3 : 2) * (hp - 2 * g.WeldThroat);
+        // Two weld lines in both cases: with a doubler, the web side under the doubler cannot be welded, so it is
+        // the web's far side plus the doubler's outer face.
+        double lw = 2 * (hp - 2 * g.WeldThroat);
         yield return Rename(weld.Simplified(Math.Sqrt(v * v + f.N * f.N) / lw, g.WeldThroat), "Secondary web to end plate welds");
 
         // ---- Notched secondary: shear and bending at the end of the notch (lever = tp + notch length)
@@ -151,18 +153,31 @@ public static class HeaderPlateChecks
             double webH = hRemain - (topN ? 0 : sec.Tf) - (botN ? 0 : sec.Tf)
                           - (topN && g.HasNotchStiffeners ? g.NotchStiffenerThickness : 0)
                           - (botN && g.HasNotchStiffeners ? g.NotchStiffenerThickness : 0);
-            rects.Add((sec.Tw + g.WebDoublerThickness, webH, y)); y += webH;
+            // High shear (V > 0.5·Vpl,Rd): reduce the web thickness by (1 − ρ), EN 1993-1-1 §6.2.8(3)
+            double rho = v > 0.5 * vRd ? Math.Pow(2 * v / vRd - 1, 2) : 0;
+            rects.Add(((sec.Tw + g.WebDoublerThickness) * (1 - rho), webH, y)); y += webH;
             if (botN && g.HasNotchStiffeners) { rects.Add((sw, g.NotchStiffenerThickness, y)); y += g.NotchStiffenerThickness; }
             if (!botN) { rects.Add((sec.B, sec.Tf, y)); y += sec.Tf; }
             double area = rects.Sum(r => r.B * r.H);
             double yc = rects.Sum(r => r.B * r.H * (r.Y + r.H / 2)) / area;
             double inertia = rects.Sum(r => r.B * Math.Pow(r.H, 3) / 12 + r.B * r.H * Math.Pow(r.Y + r.H / 2 - yc, 2));
             double w = inertia / Math.Max(yc, y - yc);
-            string desc = (topN && botN ? "double notch" : "single notch") + (g.HasNotchStiffeners ? ", stiffened" : "") + ", elastic";
+            string desc = (topN && botN ? "double notch" : "single notch") + (g.HasNotchStiffeners ? ", stiffened" : "") + ", elastic"
+                          + (rho > 0 ? $", web reduced for shear (ρ = {rho:0.###})" : "");
             double lever = g.Tp + g.NotchLength;
-            yield return new CheckResult("Notched secondary, bending at the notch", "EN 1993-1-1 §6.2.5 (SCI P358)",
+            yield return new CheckResult("Notched secondary, bending at the notch", "EN 1993-1-1 §6.2.5, §6.2.8 (SCI P358)",
                 "V · (tp + notch length) ≤ fy · WN / γM0", $"{desc}: WN = {w / 1e3:0.0}e3 mm³, lever = {lever:0} mm",
                 v * lever, fyW * w / na.GammaM0, "N·mm");
+            if (g.HasNotchStiffeners)
+            {
+                // Each notch stiffener carries the flange force of the notch moment and passes it into the full section
+                // through two fillet welds along the web over its extension beyond the notch end.
+                double armLever = hRemain - g.NotchStiffenerThickness;
+                double fStiff = v * lever / armLever;
+                var sw2 = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, g.NotchStiffenerThickness), na);
+                double lws = 2 * (g.NotchStiffenerExtension - 2 * g.WeldThroat);
+                yield return Rename(sw2.Simplified(fStiff / Math.Max(lws, 1), g.WeldThroat), "Notch stiffener welds (beyond the notch)");
+            }
         }
 
         // ---- Primary web: punching/local shear (SCI P358) — shear on the two vertical planes through the bolt columns
@@ -206,15 +221,19 @@ public static class HeaderPlateDesigner
             double e1 = Up5(1.25 * b.D0), p1 = Math.Max(Up5(2.5 * b.D0), 50);
             double p3 = Math.Max(Up5(2.4 * b.D0), Up5(sec.Tw + 2 * 6 * Math.Sqrt(2) + b.Dm));
             double e2 = Up5(1.5 * b.D0);
-            double bp = Math.Min(p3 + 2 * e2, pri.B - 2 * 5);
             // plate must sit inside both: secondary web below notch/root and primary clear web
             double top = Math.Max(Math.Max(notchTop, sec.Tf + sec.R), pri.Tf + pri.R - secondaryTopDrop) + 5;
             double bottom = Math.Min(sec.H - Math.Max(notchBottom, sec.Tf + sec.R), pri.H - pri.Tf - pri.R - secondaryTopDrop) - 5;
             int maxRows = Math.Max(1, (int)Math.Floor((bottom - top - 2 * e1) / p1) + 1);
             foreach (var tp in new double[] { 8, 10, 12 }.Where(t => t <= 0.5 * b.D))
+            foreach (var a in new double[] { 4, 5, 6 })
             for (int rows = 1; rows <= maxRows; rows++)
             {
-                double a = Math.Max(4, Math.Ceiling(0.4 * sec.Tw + 1));
+                // Grow the end distance so the plate reaches 0.6·h2 when it fits (SCI torsional restraint)
+                double e1r = Math.Max(e1, Up5((0.6 * sec.H - (rows - 1) * p1) / 2));
+                if ((rows - 1) * p1 + 2 * e1r > bottom - top) e1r = e1;
+                double p3r = Math.Max(p3, Up5(sec.Tw + 2 * 10 + 2 * a * Math.Sqrt(2) + b.Dm));   // room for a doubler up to 10 mm
+                double bpr = p3r + 2 * e2;
                 double notchLen = (notchTop > 0 || notchBottom > 0) ? Up5((pri.B - pri.Tw) / 2 - tp + 10) : 0;
                 bool passed = false;
                 bool notched = notchTop > 0 || notchBottom > 0;
@@ -224,7 +243,7 @@ public static class HeaderPlateDesigner
                     : new[] { (0.0, 0.0) };
                 foreach (var (ts, td) in options)
                 {
-                    var g = new HeaderPlateGeometry(tp, plateSteel, b, BoltGrade.G8_8, rows, p1, p3, top, e1, bp, a,
+                    var g = new HeaderPlateGeometry(tp, plateSteel, b, BoltGrade.G8_8, rows, p1, p3r, top, e1r, bpr, a,
                         notchTop, notchBottom, notchLen, secondaryTopDrop, ts > 0 ? outstand : 0, ts, td);
                     var d = Verify(mem, g, combos, na);
                     double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
