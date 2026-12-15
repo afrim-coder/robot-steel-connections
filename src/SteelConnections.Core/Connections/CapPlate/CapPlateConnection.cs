@@ -153,7 +153,7 @@ public sealed class CapPlateResult : ConnectionDesign
         "Buckling of the column is not checked.",
         "Lateral torsional buckling of the beam is not checked.",
         "The beam is only checked in bending with shear at this column, not along its length.",
-    }.Concat(_case.Joint.Above ? new[] { "The column stands on the beam. The checks call the plate under it the cap plate." } : new string[0]).Concat(Design.Geometry.IsBeamEnd ? new[] { "The distance from the column centre to the beam end is not in the Robot model. Check it against the drawings." } : new string[0]).Concat(Design.Geometry.SkewDeg != 0 ? new[] { "The column weld is checked as if the column were square to the beam. The forces are turned to the beam." } : new string[0]).ToList();
+    }.Concat(_case.Joint.Above ? new[] { "The column stands on the beam. The checks call the plate under it the cap plate." } : new string[0]).Concat(Design.Geometry.IsBeamEnd ? new[] { "The distance from the column centre to the beam end is not in the Robot model. Check it against the drawings." } : new string[0]).Concat(Design.Geometry.SkewDeg != 0 ? new[] { "Column forces are turned to the direction of the beam. For the column weld the moments are turned back to the column, on the safe side." } : new string[0]).ToList();
 
     public override IReadOnlyList<(string Name, string Text)> Inputs => BeamText().Concat(ColumnText()).Concat(StiffenerText()).ToList();
 
