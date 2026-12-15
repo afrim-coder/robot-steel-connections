@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using PdfSharp.Drawing;
 using SteelConnections.Core.Drawing;
@@ -48,6 +49,11 @@ internal static class PdfViews
                     }
                     if (For(p.Stroke) is { } edge) g.DrawPolygon(edge, pts);
                     break;
+                case Picture i:
+                    XPoint from = P(new Pt(i.Low.X, i.High.Y)), to = P(new Pt(i.High.X, i.Low.Y));
+                    using (var file = Bmp(i))
+                    using (var image = XImage.FromStream(file)) g.DrawImage(image, from.X, from.Y, to.X - from.X, to.Y - from.Y);
+                    break;
                 case Line l when For(l.Stroke) is { } pen:
                     g.DrawLine(pen, P(l.A), P(l.B));
                     break;
@@ -68,5 +74,28 @@ internal static class PdfViews
                     g.Restore(state);
                     break;
             }
+    }
+
+    /// <summary>The picture as a bitmap file of 24 bits per pixel.</summary>
+    private static MemoryStream Bmp(Picture i)
+    {
+        int row = (i.Width * 3 + 3) / 4 * 4;
+        var file = new MemoryStream(54 + row * i.Height);
+        var w = new BinaryWriter(file);
+        w.Write((byte)'B'); w.Write((byte)'M'); w.Write(54 + row * i.Height); w.Write(0); w.Write(54);
+        w.Write(40); w.Write(i.Width); w.Write(i.Height); w.Write((short)1); w.Write((short)24); w.Write(0); w.Write(row * i.Height);
+        w.Write(5906); w.Write(5906); w.Write(0); w.Write(0);
+        var line = new byte[row];
+        for (int y = i.Height - 1; y >= 0; y--)   // from the bottom up
+        {
+            for (int x = 0; x < i.Width; x++)
+            {
+                int c = i.Rgb[y * i.Width + x];
+                (line[3 * x], line[3 * x + 1], line[3 * x + 2]) = ((byte)c, (byte)(c >> 8), (byte)(c >> 16));
+            }
+            w.Write(line);
+        }
+        file.Position = 0;
+        return file;
     }
 }

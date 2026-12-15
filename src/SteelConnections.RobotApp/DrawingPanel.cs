@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
@@ -59,7 +60,14 @@ public sealed class DrawingPanel : Control
         Invalidate();
     }
 
-    private Core.Drawing.View View3D() => _fem is null ? _design!.View3D(_yaw, _pitch) : FemPlot.Create(_fem, _map, _yaw, _pitch, _scale);
+    private ((CapPlateFemResult, FemMap, double, double, double, int, bool) For, Core.Drawing.View View)? _drawn;
+    private Core.Drawing.View View3D(Rectangle cell)
+    {
+        if (_fem is null) return _design!.View3D(_yaw, _pitch);
+        var key = (_fem, _map, _yaw, _pitch, _scale, Math.Max(cell.Width, 200), _drag != null);
+        if (_drawn?.For != key) _drawn = (key, FemPlot.Create(_fem, _map, _yaw, _pitch, _scale, key.Item6, key.Item7));
+        return _drawn.Value.View;
+    }
 
     private Rectangle Cell(int i)
     {
@@ -80,13 +88,13 @@ public sealed class DrawingPanel : Control
         {
             var cell = Cell(i);
             if (cell.Width < 40 || cell.Height < 40) continue;
-            Render(e.Graphics, i < Solid ? _flat[i] : View3D(), cell, Font);
+            Render(e.Graphics, i < Solid ? _flat[i] : View3D(cell), cell, Font);
             e.Graphics.DrawRectangle(Pens.Gainsboro, cell.X, cell.Y, cell.Width - 1, cell.Height - 1);
         }
     }
 
     protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (CellAt(e.Location) == Solid) _drag = e.Location; }
-    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _drag = null; }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (_drag != null && _fem != null) Invalidate(); _drag = null; }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
@@ -137,6 +145,17 @@ public sealed class DrawingPanel : Control
                         if (p.Stroke == Stroke.None) { using var seam = new Pen(brush, 1f); g.DrawPolygon(seam, pts); }
                     }
                     if (For(p.Stroke) is { } edge) g.DrawPolygon(edge, pts);
+                    break;
+                case Picture i:
+                    using (var image = new Bitmap(i.Width, i.Height, PixelFormat.Format32bppRgb))
+                    {
+                        var data = image.LockBits(new Rectangle(0, 0, i.Width, i.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                        System.Runtime.InteropServices.Marshal.Copy(i.Rgb, 0, data.Scan0, i.Rgb.Length);
+                        image.UnlockBits(data);
+                        PointF from = P(new Pt(i.Low.X, i.High.Y)), to = P(new Pt(i.High.X, i.Low.Y));
+                        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                        g.DrawImage(image, from.X, from.Y, to.X - from.X, to.Y - from.Y);
+                    }
                     break;
                 case Line l when For(l.Stroke) is { } linePen:
                     g.DrawLine(linePen, P(l.A), P(l.B));

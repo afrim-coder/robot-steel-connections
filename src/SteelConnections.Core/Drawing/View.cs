@@ -22,6 +22,9 @@ public sealed record Circle(Pt Centre, double Radius, Tone Fill, Stroke Stroke) 
 /// <param name="Size">Text height in drawing units.</param>
 public sealed record Label(Pt At, string Text, int Anchor, double Size, bool Vertical = false, bool Fail = false) : Primitive;
 
+/// <summary>A picture that fills the rectangle from Low to High. Pixels row by row from the top left, as 0xRRGGBB.</summary>
+public sealed record Picture(Pt Low, Pt High, int Width, int Height, int[] Rgb) : Primitive;
+
 /// <summary>One drawing view in mm, y up. Draw the primitives in order.</summary>
 public sealed record View(string Title, IReadOnlyList<Primitive> Primitives, double MinX, double MinY, double MaxX, double MaxY);
 
@@ -69,6 +72,7 @@ public sealed class ViewBuilder
         switch (p)
         {
             case Polygon g: foreach (var q in g.Points) Grow(q.X, q.Y); break;
+            case Picture i: Grow(i.Low.X, i.Low.Y); Grow(i.High.X, i.High.Y); break;
             case Line l: Grow(l.A.X, l.A.Y); Grow(l.B.X, l.B.Y); break;
             case Circle c: Grow(c.Centre.X - c.Radius, c.Centre.Y - c.Radius); Grow(c.Centre.X + c.Radius, c.Centre.Y + c.Radius); break;
             case Label t:

@@ -129,6 +129,7 @@ public static class ConnectionReport
     public static readonly string[] FemNotes =
     {
         "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
+        "The colours run smoothly between the elements. The largest values in the table come from the elements themselves, so they can be a little higher than the colours show.",
         "Displacements are relative to the column end of the model, not to the building.",
         "Welds are not modelled. They are checked in section 6.",
         "Bolts are elastic and not tightened. They start in the middle of normal holes (EN 1090-2) and carry shear only after the hole clearance is used up.",

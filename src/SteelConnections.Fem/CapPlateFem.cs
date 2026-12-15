@@ -74,6 +74,11 @@ public sealed class CapPlateFemResult
     /// <summary>Highest von Mises stress and equivalent plastic strain in each element.</summary>
     public IReadOnlyDictionary<int, double> Stress { get; internal set; } = null!;
     public IReadOnlyDictionary<int, double> PlasticStrain { get; internal set; } = null!;
+    /// <summary>The same per part and node, averaged between the elements. Only for the colours: the largest values come from the elements.</summary>
+    public IReadOnlyDictionary<(string Set, int Node), double> NodeStress { get; internal set; } = null!;
+    public IReadOnlyDictionary<(string Set, int Node), double> NodePlasticStrain { get; internal set; } = null!;
+    private FemSurface? _surface;
+    internal FemSurface Surface => _surface ??= new FemSurface(this);
     public double MaxDisplacement { get; internal set; }
     public double MaxStress { get; internal set; }
     public double MaxPlasticStrain { get; internal set; }
@@ -188,9 +193,11 @@ public static class CapPlateFem
         var (time, tables) = (within[within.Count - 1].Key, within[within.Count - 1].Value);
 
         var parts = model.Mesh.Elements.ToDictionary(e => e.Id, e => e.Set);
-        var s1 = Rows(tables, stress, "STEEL").GroupBy(r => (int)r[0])
-            .ToDictionary(e => e.Key, e => e.Max(r => FrdResults.VonMises(new[] { r[2], r[3], r[4], r[5], r[7], r[6] })));
-        var pe = Rows(tables, strain, "STEEL").GroupBy(r => (int)r[0]).ToDictionary(e => e.Key, e => Math.Max(0, e.Max(r => r[r.Length - 1])));
+        // Element, point in the element, value
+        var stresses = Rows(tables, stress, "STEEL").Select(r => ((int)r[0], (int)r[1], FrdResults.VonMises(new[] { r[2], r[3], r[4], r[5], r[7], r[6] }))).ToList();
+        var strains = Rows(tables, strain, "STEEL").Select(r => ((int)r[0], (int)r[1], Math.Max(0, r[r.Length - 1]))).ToList();
+        var s1 = stresses.GroupBy(r => r.Item1).ToDictionary(e => e.Key, e => e.Max(r => r.Item3));
+        var pe = strains.GroupBy(r => r.Item1).ToDictionary(e => e.Key, e => e.Max(r => r.Item3));
         var disp = frd.Displacements.First(d => Math.Abs(d.Key - time) < 1e-4).Value
             .Where(d => d.Key <= model.Mesh.NodeCount).ToDictionary(d => d.Key, d => new Vec3(d.Value[0], d.Value[1], d.Value[2]));
         // Bolt forces where they cross from the beam to the plate
@@ -208,6 +215,7 @@ public static class CapPlateFem
         return new CapPlateFemResult
         {
             CaseName = loads.Case.Name, Geometry = g, Model = model, LoadFactor = Math.Min(1, time), Displacement = disp, Stress = s1, PlasticStrain = pe,
+            NodeStress = FemSurface.AtNodes(model.Mesh, stresses), NodePlasticStrain = FemSurface.AtNodes(model.Mesh, strains),
             StopReason = time > 0.999 ? "" : within.Count < steps.Count || output.Stopped
                 ? $"The strain passes 5 % {(within.Count < steps.Count ? $"between {time:P0} and {steps[within.Count].Key:P0}" : $"above {time:P0}")} of the load" : $"The steel gives way above {time:P0} of the load",
             MaxDisplacement = disp.Values.Max(v => v.Length), MaxStress = topStress.Value, MaxPlasticStrain = topStrain.Value,
