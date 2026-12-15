@@ -264,9 +264,8 @@ public static class CapPlateFem
             var sn = Rows(s.Value, strain, "STEEL").Select(r => (Element: (int)r[0], Value: Math.Max(0, r[r.Length - 1]))).OrderByDescending(x => x.Value).First();
             var u = frd.Displacements.First(d => Math.Abs(d.Key - s.Key) < 1e-4).Value.Where(d => d.Key <= model.Mesh.NodeCount).Max(d => new Vec3(d.Value[0], d.Value[1], d.Value[2]).Length);
             var bolts = BoltsAt(s.Value);
-            var mine = tries.Where(t => Math.Abs(t.Time - s.Key) < 1e-4 && t.Solved).ToList();
-            int number = mine.Count > 0 ? mine[mine.Count - 1].Increment : i + 1;
-            return new FemStep(number, s.Key, mine.Count > 0 ? mine[mine.Count - 1].Iterations : 0, tries.Count(t => t.Increment == number && !t.Solved), u,
+            var (rounds, failed) = CalculixRunner.Between(tries, i == 0 ? 0 : steps[i - 1].Key, s.Key);
+            return new FemStep(i + 1, s.Key, rounds, failed, u,
                 st.Value, PartName(parts[st.Element]), sn.Value, sn.Value > 0 ? PartName(parts[sn.Element]) : "", Math.Max(0, bolts.Max(b => b.Axial)), bolts.Max(b => b.Shear));
         }).ToList();
         var log = output.Log.Split('\n').Select(l => l.Trim()).ToList();

@@ -93,6 +93,15 @@ public sealed class CalculixRunner
         return tries;
     }
 
+    /// <summary>Rounds and failed tries between two listed loads. CalculiX may take smaller steps on the way: they count for the load they lead to.</summary>
+    internal static (int Rounds, int Failed) Between(IEnumerable<(int Increment, int Iterations, double Time, bool Solved)> tries, double before, double at)
+    {
+        // A failed try is written with the load it started from.
+        var solved = tries.Where(t => t.Solved && t.Time > before + 1e-4 && t.Time < at + 1e-4);
+        var failed = tries.Where(t => !t.Solved && t.Time > before - 1e-4 && t.Time < at - 1e-4);
+        return (solved.Sum(t => t.Iterations), failed.Count());
+    }
+
     /// <summary>Load factor of the last finished increment, from the status file CalculiX keeps while running.</summary>
     private static double LoadReached(string staFile)
     {

@@ -83,19 +83,22 @@ public static class CalculixDeck
         sb.AppendLine("*BOUNDARY");
         sb.AppendLine("COLUMN, 1, 3");
 
+        // CalculiX must stop at each of these loads, so that two runs can be compared at the same one.
+        sb.AppendLine("*TIME POINTS, NAME=LOADS");
+        foreach (var chunk in Chunk(LoadSteps.Select(x => x.ToString("0.00", Inv)), 8)) sb.AppendLine(string.Join(", ", chunk));
         sb.AppendLine("*STEP, INC=200");
         sb.AppendLine("*STATIC");
         sb.AppendLine("0.05, 1.0, 1.E-4, 0.05");
         // Contact settles slowly: allow more iterations before CalculiX cuts the load step.
         sb.AppendLine("*CONTROLS, PARAMETERS=TIME INCREMENTATION");
         sb.AppendLine("10, 20, 9, 40, 20, 4, , 10, ,");
-        sb.AppendLine("0.25, 0.5, 0.75, 0.85, , , 1.5,");
+        sb.AppendLine("0.5, 0.5, 0.75, 0.85, , , 1.5,");
         sb.AppendLine("*CLOAD");
         if (m.Ends.ContainsKey("BEAM_NEG")) WriteEndLoad(sb, m, "BEAM_NEG", load.BeamNeg, load.LoadFactor);
         WriteEndLoad(sb, m, "BEAM_POS", load.BeamPos, load.LoadFactor);
         WriteLineLoad(sb, m, load.LineNeg, -1, load.LoadFactor);
         WriteLineLoad(sb, m, load.LinePos, 1, load.LoadFactor);
-        sb.AppendLine("*NODE FILE");
+        sb.AppendLine("*NODE FILE, TIME POINTS=LOADS");
         sb.AppendLine("U");
         sb.AppendLine("*EL PRINT, ELSET=STEEL");
         sb.AppendLine("PEEQ, S");
@@ -106,6 +109,9 @@ public static class CalculixDeck
         sb.AppendLine("*END STEP");
         return sb.ToString();
     }
+
+    /// <summary>Loads where results are taken: every 5 %, and every 2 % from 80 % on, where the steel may start to give way.</summary>
+    internal static readonly double[] LoadSteps = Enumerable.Range(1, 16).Select(i => i * 0.05).Concat(Enumerable.Range(1, 10).Select(i => 0.8 + i * 0.02)).ToArray();
 
     /// <summary>Contact stiffness per node pair, N/mm.</summary>
     internal const double GapStiffness = 1e6;
