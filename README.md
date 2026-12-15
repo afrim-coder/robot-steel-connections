@@ -25,11 +25,12 @@ Override with `-p:RobotExeDir=...` if Robot is installed elsewhere.
 
 ## Install into Robot
 
-1. As administrator: `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\regasm.exe /codebase src\SteelConnections.RobotAddIn\bin\Release\net48\SteelConnections.RobotAddIn.dll`
-2. Embed the type library, which Robot's Add-ins Manager reads from the DLL:
+1. Embed the type library, which Robot's Add-ins Manager reads from the DLL (repeat after every build):
    `powershell -NoProfile -ExecutionPolicy Bypass -File tools\embed-typelib.ps1 -Dll <path to SteelConnections.RobotAddIn.dll>`
-   (repeat after every build).
-3. Robot ▸ Add-Ins ▸ Add-ins Manager: browse to the DLL with `...`, then press **Add**.
+2. Put the two DLLs next to the scripts in `deploy`, close Robot and run `install-admin.cmd` as administrator.
+   Per-user registration (HKCU) was tried on Robot 2027 and the Add-ins Manager ignored it.
+3. Robot ▸ Add-Ins ▸ Add-ins Manager: browse with `...` to
+   `C:\Program Files\SteelConnections\RobotAddIn\SteelConnections.RobotAddIn.dll`, then press **Add**.
 4. Select a node, run **Steel connection design (EN 1993-1-8)...**
 
 ## Status
