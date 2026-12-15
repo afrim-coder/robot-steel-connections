@@ -25,8 +25,12 @@ public static class CapPlateChecks
         yield return Detail("Detailing: bolt gauge g", "EN 1993-1-8 Table 3.3", "g ≥ 2.4·d0", 2.4 * d0, g.G);
         yield return Detail("Detailing: bolt pitch p", "EN 1993-1-8 Table 3.3", "p ≥ 2.2·d0", 2.2 * d0, g.P);
         double clearCol = mem.Column.H + 2 * g.ColumnWeldThroat * Math.Sqrt(2) + g.Bolt.Dm;
-        yield return Detail("Detailing: bolts clear of column weld", "Fabrication",
-            "p ≥ hcol + 2·a·√2 + dm (spanner/nut clearance)", clearCol, g.P);
+        if (g.SkewDeg == 0)
+            yield return Detail("Detailing: bolts clear of column weld", "Fabrication",
+                "p ≥ hcol + 2·a·√2 + dm (spanner/nut clearance)", clearCol, g.P);
+        else
+            yield return Detail("Detailing: bolts clear of column weld (skewed beam)", "Fabrication",
+                "2 · max(|x′|, |y′|) of the bolt nearest the column ≥ hcol + 2·a·√2 + dm", clearCol, g.PNearColumn);
         double clearWeb = beam.Tw + 2 * beam.R + g.Bolt.Dm;
         yield return Detail("Detailing: bolts clear of beam root radius", "Fabrication",
             "g ≥ tw + 2r + dm", clearWeb, g.G);
@@ -56,7 +60,8 @@ public static class CapPlateChecks
 
         // T-stub sizes, one bolt row (2 bolts) per T-stub
         double eBeam = (beam.B - g.G) / 2;
-        double mPlate = (g.P - col.H) / 2 - 0.8 * g.ColumnWeldThroat * Math.Sqrt(2);
+        // Plate T-stub in plate (column) axes; with a skewed beam the outermost bolt governs (largest m)
+        double mPlate = (g.PAcross - col.H) / 2 - 0.8 * g.ColumnWeldThroat * Math.Sqrt(2);
         double leffPlate = Math.Min(g.Bp, 2 * TStub.LeffPerBolt(mPlate, g.E1, g.Bp / 2));
         double mFlange = (g.G - beam.Tw) / 2 - 0.8 * beam.R;
         double leffFlange = Math.Min(2 * Math.PI * mFlange, 4 * mFlange + 1.25 * eBeam);
