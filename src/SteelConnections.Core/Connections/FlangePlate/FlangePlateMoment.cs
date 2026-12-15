@@ -69,6 +69,12 @@ public static class FlangePlateChecks
         double notchEnd = pri.Tw / 2 + g.Header.Tp + g.Header.NotchLength;
         yield return D("Detailing: first bolt row on the full flange", "EN 1993-1-8 Table 3.3",
             "c − (tw1/2 + tp + notch length) ≥ 1.2·d0", 1.2 * d0, g.C - notchEnd);
+        if (g.Header.HasNotchStiffeners)
+        {
+            double stiffEnd = notchEnd + g.Header.NotchStiffenerExtension;
+            yield return D("Detailing: nuts clear of the notch stiffeners", "Fabrication",
+                "c ≥ tw1/2 + tp + notch length + stiffener extension + dm/2 + 5", stiffEnd + g.Bolt.Dm / 2 + 5, g.C);
+        }
         double maxP = Math.Min(14 * Math.Min(g.Tf, sec.Tf), 200);
         if (g.RowsPerSide > 1) yield return D("Detailing: pitch in compression", "EN 1993-1-8 Table 3.3", "p ≤ min(14·t, 200)", g.Pitch, maxP);
         foreach (var d in HeaderPlateChecks.Detailing(Hm(mem), g.Header)) yield return d with { Name = "Header plate: " + d.Name };
@@ -194,7 +200,10 @@ public static class FlangePlateDesigner
             double gauge = Up5(Math.Max(2.4 * b.D0, sec.Tw + 2 * sec.R + b.Dm));
             if ((sec.B - gauge) / 2 < 1.2 * b.D0) continue;
             double e1 = Up5(1.5 * b.D0), p = Math.Max(Up5(2.5 * b.D0), 50);
-            double c = Up5(pri.Tw / 2 + header.Tp + header.NotchLength + e1);
+            double notchEnd = pri.Tw / 2 + header.Tp + header.NotchLength;
+            double c = Up5(header.HasNotchStiffeners
+                ? Math.Max(notchEnd + e1, notchEnd + header.NotchStiffenerExtension + b.Dm / 2 + 5)
+                : notchEnd + e1);
             foreach (var t in new double[] { 10, 12, 15, 20, 25, 30 })
             for (int rows = 1; rows <= 4; rows++)
             {
