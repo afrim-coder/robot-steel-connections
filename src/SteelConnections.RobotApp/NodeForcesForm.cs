@@ -17,6 +17,7 @@ public sealed class NodeForcesForm : Form
         Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
         RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells, BackgroundColor = SystemColors.Window,
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
         ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText,
     };
     private NodeReport _report = NodeReport.Problem("");
@@ -56,7 +57,7 @@ public sealed class NodeForcesForm : Form
         _report = _read();
         _title.Text = _report.Node is null
             ? "No forces to show"
-            : $"Node {_report.Node}: ULS end forces, N positive in tension. Forces only, no connection checks yet.";
+            : (_report.JointText() + Environment.NewLine + $"Node {_report.Node}: ULS end forces, N positive in tension. Forces only, no connection checks yet.").Trim();
         _warnings.Text = string.Join(Environment.NewLine, _report.Warnings);
         _warnings.Visible = _report.Warnings.Count > 0;
         _grid.Rows.Clear();

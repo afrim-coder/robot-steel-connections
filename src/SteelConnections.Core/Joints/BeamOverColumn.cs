@@ -1,0 +1,90 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using SteelConnections.Core.Loads;
+
+namespace SteelConnections.Core.Joints;
+
+public enum SectionShape { ISection, Box, Other }
+
+/// <summary>Section dimensions in mm. R is the root (I) or corner (box) radius, 0 if the model has none.</summary>
+public sealed record SectionSize(string Name, SectionShape Shape, double H, double B, double Tw, double Tf, double R);
+
+/// <summary>
+/// A bar meeting the node. Dx, Dy, Dz is the unit vector pointing from the node along the bar, z up.
+/// Forces are Robot's end forces at the node, one set per ULS combination.
+/// </summary>
+public sealed record JointMember(int Bar, bool NodeIsStart, double Dx, double Dy, double Dz,
+    SectionSize Section, string Material, IReadOnlyList<ForceSet> Forces);
+
+/// <summary>Forces on the joint for one combination. N and N·mm. Moments and shears keep Robot's signs.</summary>
+public sealed record BeamOverColumnForces(string CaseName, double ColumnCompression,
+    double ColumnVy, double ColumnVz, double ColumnMy, double ColumnMz,
+    double BeamVzA, double BeamVzB, double BeamMyA, double BeamMyB)
+{
+    /// <summary>Largest absolute beam shear and moment on either side of the column.</summary>
+    public double BeamVzMax => Math.Max(Math.Abs(BeamVzA), Math.Abs(BeamVzB));
+    public double BeamMyMax => Math.Max(Math.Abs(BeamMyA), Math.Abs(BeamMyB));
+}
+
+/// <summary>
+/// Recognises a beam running over the top of a column and collects its forces. Only geometry and
+/// statics here, no resistance checks.
+/// </summary>
+public sealed class BeamOverColumn
+{
+    private const double AlignmentTolerance = 0.01;   // sine of about 0.6 degrees
+
+    public JointMember Column { get; }
+    public JointMember BeamA { get; }
+    public JointMember BeamB { get; }
+    public IReadOnlyList<BeamOverColumnForces> Forces { get; }
+    public IReadOnlyList<string> Warnings { get; }
+
+    private BeamOverColumn(JointMember column, JointMember a, JointMember b,
+        IReadOnlyList<BeamOverColumnForces> forces, IReadOnlyList<string> warnings)
+    { Column = column; BeamA = a; BeamB = b; Forces = forces; Warnings = warnings; }
+
+    /// <summary>Returns the joint, or null with the reason why this node is something else.</summary>
+    public static BeamOverColumn? TryCreate(IReadOnlyList<JointMember> members, out string reason)
+    {
+        reason = "";
+        var columns = members.Where(m => IsVertical(m)).ToList();
+        var beams = members.Where(m => !IsVertical(m)).ToList();
+
+        if (columns.Count != 1) return Fail($"expected one column at the node, found {columns.Count}", out reason);
+        var col = columns[0];
+        if (col.Dz > 0) return Fail("the column is above the node, not below it", out reason);
+        if (beams.Count != 2) return Fail($"expected two beam parts at the node, found {beams.Count}", out reason);
+        var (a, b) = (beams[0], beams[1]);
+        if (Math.Abs(a.Dz) > AlignmentTolerance || Math.Abs(b.Dz) > AlignmentTolerance)
+            return Fail("the beam is not horizontal", out reason);
+        if (Math.Abs(a.Dx * b.Dy - a.Dy * b.Dx) > AlignmentTolerance || a.Dx * b.Dx + a.Dy * b.Dy > 0)
+            return Fail("the two beam parts are not in one line", out reason);
+        if (a.Section.Shape != SectionShape.ISection || a.Section != b.Section)
+            return Fail("the beam parts are not the same I-section", out reason);
+        if (a.Material != b.Material) return Fail("the beam parts have different materials", out reason);
+
+        var warnings = new List<string>();
+        var forces = new List<BeamOverColumnForces>();
+        foreach (var c in col.Forces)
+        {
+            var fa = a.Forces.FirstOrDefault(f => f.CaseName == c.CaseName);
+            var fb = b.Forces.FirstOrDefault(f => f.CaseName == c.CaseName);
+            if (fa is null || fb is null) return Fail($"the beam has no forces for {c.CaseName}", out reason);
+            forces.Add(new(c.CaseName, -c.N, c.Vy, c.Vz, c.My, c.Mz, fa.Vz, fb.Vz, fa.My, fb.My));
+
+            // Statics: what the beam puts on the node must equal the column force.
+            double fromBeam = Upward(a, fa) + Upward(b, fb);
+            if (Math.Abs(fromBeam + c.N) > Math.Max(1000, 0.01 * Math.Abs(c.N)))
+                warnings.Add($"{c.CaseName}: the beam shears give {fromBeam / 1e3:0.0} kN but the column carries {-c.N / 1e3:0.0} kN. Check for a load or support at the node.");
+            if (c.N > 0) warnings.Add($"{c.CaseName}: uplift, the column is in tension.");
+        }
+        return new BeamOverColumn(col, a, b, forces, warnings);
+    }
+
+    // Support force the beam part needs at the node (beam local z up).
+    private static double Upward(JointMember m, ForceSet f) => m.NodeIsStart ? f.Vz : -f.Vz;
+    private static bool IsVertical(JointMember m) => Math.Abs(m.Dz) > 1 - AlignmentTolerance * AlignmentTolerance;
+    private static BeamOverColumn? Fail(string why, out string reason) { reason = why; return null; }
+}

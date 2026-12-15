@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using RobotOM;
+using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 
 namespace SteelConnections.RobotApp;
@@ -87,9 +90,44 @@ public sealed class RobotModelReader
             warnings.Add("No ULS combinations found. Create EN 1990 combinations first.");
 
         var rows = new List<NodeReport.Row>();
+        var members = new List<JointMember>();
         foreach (var b in BarsAtNode(node))
-            foreach (var f in EndForces(b))
+        {
+            var forces = EndForces(b).ToList();
+            foreach (var f in forces)
                 rows.Add(new NodeReport.Row(b.BarNumber, b.NodeIsStart ? "start" : "end", b.Section, b.Material, f));
-        return new NodeReport(node, rows, warnings);
+            members.Add(Member(node, b, forces));
+        }
+        var joint = BeamOverColumn.TryCreate(members, out string reason);
+        if (joint != null) warnings.AddRange(joint.Warnings);
+        return new NodeReport(node, rows, warnings, joint, reason);
+    }
+
+    private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)
+    {
+        var bar = (IRobotBar)Structure.Bars.Get(b.BarNumber);
+        var here = (IRobotNode)Structure.Nodes.Get(node);
+        var there = (IRobotNode)Structure.Nodes.Get(b.NodeIsStart ? bar.EndNode : bar.StartNode);
+        double dx = there.X - here.X, dy = there.Y - here.Y, dz = there.Z - here.Z;
+        double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        return new JointMember(b.BarNumber, b.NodeIsStart, dx / len, dy / len, dz / len, Size(bar, b.Section), b.Material, forces);
+    }
+
+    /// <summary>Section dimensions in mm. Robot stores them in metres.</summary>
+    private static SectionSize Size(IRobotBar bar, string name)
+    {
+        var none = new SectionSize(name, SectionShape.Other, 0, 0, 0, 0, 0);
+        if (bar.HasLabel(IRobotLabelType.I_LT_BAR_SECTION) == 0) return none;
+        if (bar.GetLabel(IRobotLabelType.I_LT_BAR_SECTION).Data is not IRobotBarSectionData data) return none;
+        double Mm(IRobotBarSectionDataValue v) => Math.Round(data.GetValue(v) * 1e3, 3);
+        double h = Mm(IRobotBarSectionDataValue.I_BSDV_D), b = Mm(IRobotBarSectionDataValue.I_BSDV_BF),
+            tw = Mm(IRobotBarSectionDataValue.I_BSDV_TW), tf = Mm(IRobotBarSectionDataValue.I_BSDV_TF),
+            r = Mm(IRobotBarSectionDataValue.I_BSDV_RA);
+        // Robot has many shape codes per family (IPE, HEA, HEB, ...), so match on the code's name.
+        string shape = data.ShapeType.ToString().Replace("I_BSST_", "");
+        var kind = shape.StartsWith("HE") || shape.StartsWith("IPE") ? SectionShape.ISection
+            : shape == "BOX" || shape == "TCAR" || shape == "TREC" ? SectionShape.Box
+            : SectionShape.Other;
+        return new SectionSize(name, kind, h, b, tw, tf, r);
     }
 }
