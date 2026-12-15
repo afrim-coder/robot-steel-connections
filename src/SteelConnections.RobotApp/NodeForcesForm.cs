@@ -17,7 +17,10 @@ public sealed class NodeForcesForm : Form
     private readonly DataGridView _checks = Table();
     private readonly DataGridView _forces = Table();
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-    private readonly TabPage _checksPage = new("Design checks");
+    private readonly DesignInputs _inputs = new();
+    private readonly DrawingPanel _drawing = new();
+    private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1000, 600) };
+    private readonly TabPage _checksPage = new("Connection");
     private readonly TabPage _forcesPage = new("Forces at node");
     private NodeReport _report = NodeReport.Problem("");
 
@@ -28,8 +31,9 @@ public sealed class NodeForcesForm : Form
         Text = "Steel connection design (EN 1993-1-8)";
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(1100, 640);
-        MinimumSize = new Size(600, 400);
+        var screen = Screen.PrimaryScreen.WorkingArea;
+        ClientSize = new Size(Math.Min(1280, screen.Width - 60), Math.Min(960, screen.Height - 60));
+        MinimumSize = new Size(700, 500);
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
 
@@ -38,7 +42,17 @@ public sealed class NodeForcesForm : Form
         foreach (string h in new[] { "Bar", "End", "Section", "Material", "Combination", "N (kN)", "Vy (kN)", "Vz (kN)", "Mx (kNm)", "My (kNm)", "Mz (kNm)" })
             _forces.Columns.Add(h, h);
         for (int i = 5; i < 11; i++) AlignRight(_forces, i);
-        _checksPage.Controls.Add(_checks);
+        _split.Panel1.Controls.AddRange(new Control[] { _drawing, _inputs });
+        _split.Panel2.Controls.Add(_checks);
+        _split.SplitterDistance = 400;
+        _checksPage.Controls.Add(_split);
+        _inputs.Edited += g => { _report.Check(g); ShowDesign(); };
+        _inputs.ResetClicked += () =>
+        {
+            _report.ResetDesign();
+            if (_report.Design != null) _inputs.Fill(_report.Design);
+            ShowDesign();
+        };
         _forcesPage.Controls.Add(_forces);
         _tabs.TabPages.AddRange(new[] { _checksPage, _forcesPage });
 
@@ -62,8 +76,24 @@ public sealed class NodeForcesForm : Form
     {
         _report = _read();
         _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
+        _tabs.TabPages.Clear();
+        _tabs.TabPages.AddRange(_report.Design is null ? new[] { _forcesPage } : new[] { _checksPage, _forcesPage });
+        if (_report.Design != null) _inputs.Fill(_report.Design);
+        ShowDesign();
+
+        _forces.Rows.Clear();
+        foreach (var r in _report.Rows)
+            _forces.Rows.Add(new object[] { r.Bar, r.End, r.Section, r.Material, r.Forces.CaseName }.Concat(NodeReport.Values(r.Forces)).ToArray());
+        _forces.ClearSelection();
+    }
+
+    /// <summary>Everything that changes when the user edits the connection.</summary>
+    private void ShowDesign()
+    {
         Set(_warnings, string.Join(Environment.NewLine, new[] { _report.BeamWarning() }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
+        _design.ForeColor = _report.Design is { ConnectionPasses: false } ? Color.Firebrick : Color.DarkGreen;
+        _drawing.ShowDesign(_report.Design);
 
         _checks.Rows.Clear();
         foreach (var (cells, passes) in _report.CheckRows())
@@ -72,13 +102,15 @@ public sealed class NodeForcesForm : Form
             if (!passes) _checks.Rows[i].DefaultCellStyle.ForeColor = Color.Firebrick;
         }
         _checks.ClearSelection();
-
-        _forces.Rows.Clear();
-        foreach (var r in _report.Rows)
-            _forces.Rows.Add(new object[] { r.Bar, r.End, r.Section, r.Material, r.Forces.CaseName }.Concat(NodeReport.Values(r.Forces)).ToArray());
-        _forces.ClearSelection();
-        _tabs.SelectedTab = _report.Design is null ? _forcesPage : _checksPage;
     }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        _split.SplitterDistance = (int)(_split.Height * 0.68);   // after scaling, so it holds on any screen
+    }
+
+    protected override void OnShown(EventArgs e) { base.OnShown(e); _checks.ClearSelection(); _forces.ClearSelection(); }
 
     private void WrapText()
     {

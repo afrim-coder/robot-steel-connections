@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using RobotOM;
-using SteelConnections.Core.Codes;
-using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 
@@ -102,10 +100,8 @@ public sealed class RobotModelReader
         }
         var joint = BeamOverColumn.TryCreate(members, out string reason);
         if (joint != null) warnings.AddRange(joint.Warnings);
-        CapPlateDesign? design = null;
-        if (joint != null && CapPlateInput.TryCreate(joint, out reason) is { } input)
-            design = CapPlateDesigner.Design(input.Members, input.Forces, NationalAnnex.Netherlands);
-        return new NodeReport(node, rows, warnings, joint, reason, design);
+        var input = joint is null ? null : CapPlateInput.TryCreate(joint, out reason);
+        return new NodeReport(node, rows, warnings, joint, reason, input);
     }
 
     private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)

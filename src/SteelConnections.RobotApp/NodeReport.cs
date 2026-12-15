@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
@@ -20,7 +21,18 @@ public sealed class NodeReport
 
     /// <summary>The recognised connection, or null.</summary>
     public BeamOverColumn? Joint { get; }
-    public CapPlateDesign? Design { get; }
+    /// <summary>Design shown: the proposal, or the user's own version of it.</summary>
+    public CapPlateDesign? Design { get; private set; }
+    /// <summary>What the program proposed, and the forces it used.</summary>
+    public CapPlateDesign? Proposed { get; }
+    private readonly CapPlateInput? _input;
+
+    /// <summary>Checks the user's geometry against the same forces.</summary>
+    public void Check(CapPlateGeometry geometry)
+    {
+        if (_input != null) Design = CapPlateDesigner.Verify(_input.Members, geometry, _input.Forces, NationalAnnex.Netherlands);
+    }
+    public void ResetDesign() => Design = Proposed;
     private readonly string _noJointReason;
 
     /// <summary>Shown with every design, so nobody takes it for a complete one.</summary>
@@ -28,8 +40,10 @@ public sealed class NodeReport
         "Preliminary: have an engineer check it. Not checked: lateral buckling of the beam and buckling of the column.";
 
     public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, BeamOverColumn? joint = null,
-        string noJointReason = "", CapPlateDesign? design = null)
-    { Node = node; Rows = rows; Warnings = warnings; Joint = joint; _noJointReason = noJointReason; Design = design; }
+        string noJointReason = "", CapPlateInput? input = null)
+    { Node = node; Rows = rows; Warnings = warnings; Joint = joint; _noJointReason = noJointReason; _input = input;
+        if (input != null) Design = Proposed = CapPlateDesigner.Design(input.Members, input.Forces, NationalAnnex.Netherlands);
+    }
 
     /// <summary>One or two lines saying what connection this is.</summary>
     public string JointText()
@@ -48,9 +62,9 @@ public sealed class NodeReport
     {
         if (Design is null) return "";
         var c = Design.CriticalConnectionCheck;
-        return (Design.ConnectionPasses ? "CONNECTION PASSES" : "CONNECTION FAILS: no passing design found, closest one shown")
+        return (Design.ConnectionPasses ? "CONNECTION PASSES" : Design == Proposed ? "CONNECTION FAILS: no passing design found, closest one shown" : "CONNECTION FAILS")
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
-            + System.Environment.NewLine + Design.Geometry.Describe()
+            + System.Environment.NewLine + (Design == Proposed ? "Proposed: " : "Your version: ") + Design.Geometry.Describe()
             + (Design.Geometry.Stiffeners is null ? "" : $", stiffener welds a = {Design.Geometry.StiffenerWeldThroat:0}") + "."
             + System.Environment.NewLine + Design.Annex.Name + " annex. " + NotIncluded;
     }
@@ -68,7 +82,7 @@ public sealed class NodeReport
     public IEnumerable<(string[] Cells, bool Passes)> CheckRows()
     {
         if (Design is null) yield break;
-        foreach (var c in Design.Outcome.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing))
+        foreach (var c in Design.Outcome.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing).OrderBy(c => c.Passes))
         {
             var (k, unit, fmt) = c.Unit switch { "N" => (1e3, "kN", "0.0"), "N·mm" => (1e6, "kNm", "0.0"), "-" => (1.0, "-", "0.00"), _ => (1.0, c.Unit, "0.#") };
             yield return (new[] { c.Name, (c.Ed / k).ToString(fmt), (c.Rd / k).ToString(fmt), unit, c.Utilization.ToString("0.00"),
