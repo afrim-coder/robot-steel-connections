@@ -26,7 +26,8 @@ public sealed record HeaderPlateGeometry(
     double SecondaryTopDrop = 0,
     double NotchStiffenerOutstand = 0, double NotchStiffenerThickness = 0,
     double WebDoublerThickness = 0,
-    double NotchStiffenerExtension = 100) : IConnectionGeometry   // stiffener/doubler length beyond the notch end   // plate welded to one side of the secondary web over the notched length
+    double NotchStiffenerExtension = 100,   // stiffener/doubler length beyond the notch end
+    double? PrimaryEndDistance = null) : IConnectionGeometry   // corner joint: secondary web centre line to the primary's free end
 {
     /// <summary>Horizontal plates welded to the secondary web along each notch (SCI P358 stiffened notch), outstand per side.</summary>
     public bool HasNotchStiffeners => NotchStiffenerOutstand > 0 && NotchStiffenerThickness > 0;
@@ -38,7 +39,10 @@ public sealed record HeaderPlateGeometry(
         $"web welds a = {WeldThroat:0} both sides, notches {NotchTop:0} top / {NotchBottom:0} bottom × {NotchLength:0}" +
         (SecondaryTopDrop > 0 ? $", secondary {SecondaryTopDrop:0} mm lower" : "") +
         (HasNotchStiffeners ? $", notch stiffeners 2 × {NotchStiffenerOutstand:0}×{NotchStiffenerThickness:0} per notch" : "") +
-        (WebDoublerThickness > 0 ? $", web doubler {WebDoublerThickness:0} mm" : "");
+        (WebDoublerThickness > 0 ? $", web doubler {WebDoublerThickness:0} mm" : "") +
+        (PrimaryEndDistance is { } pe ? $", primary ends {pe:0} mm past the secondary web (corner)" : "");
+    /// <summary>Corner joint: distance from the outer bolt column to the primary's free end.</summary>
+    public double? PrimaryEdge => PrimaryEndDistance is { } pe ? pe - P3 / 2 : null;
 }
 
 public sealed record HeaderPlateMembers(ISection Primary, SteelGrade PrimarySteel, ISection Secondary, SteelGrade SecondarySteel);
@@ -58,6 +62,9 @@ public static class HeaderPlateChecks
         var pri = mem.Primary; var sec = mem.Secondary;
         double d0 = g.Bolt.D0;
         yield return D("Detailing: end distance e1", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, g.E1);
+        if (g.PrimaryEdge is double pEdge)
+            yield return D("Detailing: bolts to the primary's free end (corner)", "EN 1993-1-8 Table 3.3",
+                "e2,primary = end distance − p3/2 ≥ 1.2·d0", 1.2 * d0, pEdge);
         yield return D("Detailing: edge distance e2", "EN 1993-1-8 Table 3.3", "e2 ≥ 1.2·d0", 1.2 * d0, g.E2);
         if (g.Rows > 1) yield return D("Detailing: pitch p1", "EN 1993-1-8 Table 3.3", "p1 ≥ 2.2·d0", 2.2 * d0, g.P1);
         yield return D("Detailing: gauge p3", "EN 1993-1-8 Table 3.3", "p3 ≥ 2.4·d0", 2.4 * d0, g.P3);
@@ -102,12 +109,16 @@ public static class HeaderPlateChecks
         // ---- Bearing: on the end plate and on the primary web (two-sided primary: only one side counted here)
         var platePos = new BoltPosition(true, true, g.E1, g.E2, g.Rows > 1 ? g.P1 : 0, g.P3);
         var fbPlate = bolt.Bearing(0, g.Tp, fuP, platePos).Rd;
-        var webPos = new BoltPosition(false, false, 1e6, 1e6, g.Rows > 1 ? g.P1 : 1e6, g.P3);   // primary web: no free edges near the bolts
+        // Primary web: no free edges near the bolts, except at a corner where the primary ends beside the outer bolt column
+        var webPos = g.PrimaryEdge is double pe
+            ? new BoltPosition(false, true, 1e6, pe, g.Rows > 1 ? g.P1 : 1e6, g.P3)
+            : new BoltPosition(false, false, 1e6, 1e6, g.Rows > 1 ? g.P1 : 1e6, g.P3);
         var fbWeb = bolt.Bearing(0, pri.Tw, fuPri, webPos).Rd;
         yield return new CheckResult("Bearing on the end plate", "EN 1993-1-8 Table 3.4",
             "VRd = n · Fb,Rd (end bolt values, conservative)", $"{nb} · {fbPlate / 1e3:0.0} kN", v, nb * fbPlate, "N");
         yield return new CheckResult("Bearing on the primary web", "EN 1993-1-8 Table 3.4",
-            "VRd = n · Fb,Rd (inner bolts, no free edge)", $"{nb} · {fbWeb / 1e3:0.0} kN", v, nb * fbWeb, "N");
+            g.PrimaryEdge is null ? "VRd = n · Fb,Rd (inner bolts, no free edge)" : "VRd = n · Fb,Rd (edge bolts at the primary's free end)",
+            $"{nb} · {fbWeb / 1e3:0.0} kN", v, nb * fbWeb, "N");
 
         // ---- End plate: gross and net shear (two shear planes, one each side of the bolt columns), block tearing
         double hp = g.Hp;
@@ -181,9 +192,12 @@ public static class HeaderPlateChecks
         }
 
         // ---- Primary web: punching/local shear (SCI P358) — shear on the two vertical planes through the bolt columns
-        double localRd = 2 * hp * pri.Tw * mem.PrimarySteel.Fy(pri.Tw) / (Math.Sqrt(3) * na.GammaM0);
+        // At a corner the primary ends beside the outer bolt column, so only the inner plane is counted (conservative).
+        int planes = g.PrimaryEdge is null ? 2 : 1;
+        double localRd = planes * hp * pri.Tw * mem.PrimarySteel.Fy(pri.Tw) / (Math.Sqrt(3) * na.GammaM0);
         yield return new CheckResult("Primary web, local shear", "EN 1993-1-1 §6.2.6 (SCI P358)",
-            "VRd = 2 · hp · tw1 · fy / (√3 · γM0)", $"2 · {hp:0} · {pri.Tw:0.#}", v, localRd, "N");
+            $"VRd = {planes} · hp · tw1 · fy / (√3 · γM0)" + (planes == 1 ? " (corner: inner plane only)" : ""),
+            $"{planes} · {hp:0} · {pri.Tw:0.#}", v, localRd, "N");
     }
 
     private static CheckResult D(string name, string clause, string rule, double required, double provided) =>
@@ -206,7 +220,7 @@ public static class HeaderPlateDesigner
 
     /// <summary>Lightest passing header plate for the given level drop (0 = tops level). Bolts 8.8 M16–M24, tp 8–12 (≤ d/2).</summary>
     public static HeaderPlateDesign Design(HeaderPlateMembers mem, IReadOnlyList<HeaderPlateForces> combos, NationalAnnex na,
-        double secondaryTopDrop = 0, SteelGrade? plateSteel = null)
+        double secondaryTopDrop = 0, SteelGrade? plateSteel = null, double? primaryEndDistance = null)
     {
         plateSteel ??= SteelGrade.S355;
         var pri = mem.Primary; var sec = mem.Secondary;
@@ -244,7 +258,8 @@ public static class HeaderPlateDesigner
                 foreach (var (ts, td) in options)
                 {
                     var g = new HeaderPlateGeometry(tp, plateSteel, b, BoltGrade.G8_8, rows, p1, p3r, top, e1r, bpr, a,
-                        notchTop, notchBottom, notchLen, secondaryTopDrop, ts > 0 ? outstand : 0, ts, td);
+                        notchTop, notchBottom, notchLen, secondaryTopDrop, ts > 0 ? outstand : 0, ts, td,
+                        PrimaryEndDistance: primaryEndDistance);
                     var d = Verify(mem, g, combos, na);
                     double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
                     if (u < fallbackU) { fallbackU = u; fallback = d; }
