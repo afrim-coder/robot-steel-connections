@@ -74,7 +74,7 @@ public static class ConnectionReport
         CapPlateFemResult? fem, string colours)
     {
         var doc = new Document();
-        doc.Info.Title = $"{d.Case.Type.Name}, node {info.Node}, {info.Project}";
+        doc.Info.Title = $"{d.Case.Name}, node {info.Node}, {info.Project}";
         var normal = doc.Styles[StyleNames.Normal]!;
         normal.Font.Name = "Arial"; normal.Font.Size = 9; normal.ParagraphFormat.SpaceAfter = 3;
         var h1 = doc.Styles[StyleNames.Heading1]!;
@@ -84,7 +84,7 @@ public static class ConnectionReport
         s.PageSetup = doc.DefaultPageSetup.Clone();
         s.PageSetup.PageFormat = PageFormat.A4;
         s.PageSetup.LeftMargin = s.PageSetup.RightMargin = "20mm"; s.PageSetup.TopMargin = "22mm"; s.PageSetup.BottomMargin = "20mm";
-        var header = s.Headers.Primary.AddParagraph($"{info.Project}  |  Node {info.Node}  |  {d.Case.Type.Name}");
+        var header = s.Headers.Primary.AddParagraph($"{info.Project}  |  Node {info.Node}  |  {d.Case.Name}");
         header.Format.Font.Size = 8; header.Format.Borders.Bottom.Width = 0.5;
         var footer = s.Footers.Primary.AddParagraph("PRELIMINARY, not for construction.  Page ");
         footer.AddPageField(); footer.AddText(" of "); footer.AddNumPagesField();

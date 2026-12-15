@@ -25,6 +25,7 @@ public static class ConnectionTypes
     public static IReadOnlyList<IConnectionType> All { get; } = new IConnectionType[]
     {
         new CapPlate.CapPlateType(),
+        new Corner.CornerType(0), new Corner.CornerType(1),
         new BasePlate.BasePlateType(),
         new FinPlate.FinPlateType(),
         new HeaderPlate.HeaderPlateType(),
@@ -51,6 +52,8 @@ public sealed record ForceTable(string Note, IReadOnlyList<string> Columns, IRea
 public abstract class ConnectionCase
 {
     public abstract IConnectionType Type { get; }
+    /// <summary>Name in the list of connections and in the report.</summary>
+    public virtual string Name => Type.Name;
     /// <summary>One line saying what is connected, e.g. "Cap plate under a continuous beam".</summary>
     public abstract string Title { get; }
     /// <summary>Members and the largest force, for the window.</summary>

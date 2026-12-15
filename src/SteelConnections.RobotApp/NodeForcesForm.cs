@@ -22,7 +22,7 @@ public sealed class NodeForcesForm : Form
     private readonly Ribbon _ribbon = new();
     private readonly DesignInputs _inputs = new();
     private readonly RibbonGroup _typeGroup = new("Connection"), _designGroup = new("Design");
-    private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 128 };
+    private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
     private Control _page = null!;   // ribbon page that holds the input groups
     private bool _loading;
     private readonly DrawingPanel _drawing = new();
@@ -108,7 +108,7 @@ public sealed class NodeForcesForm : Form
         _report = _read();
         _loading = true;
         _type.Items.Clear();
-        _type.Items.AddRange(_report.Cases.Select(c => (object)c.Type.Name).ToArray());
+        _type.Items.AddRange(_report.Cases.Select(c => (object)c.Name).ToArray());
         if (_type.Items.Count > 0) _type.SelectedIndex = 0;
         _loading = false;
         ShowType();

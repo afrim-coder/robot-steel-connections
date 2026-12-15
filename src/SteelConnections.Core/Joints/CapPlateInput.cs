@@ -21,6 +21,9 @@ namespace SteelConnections.Core.Joints;
 /// <param name="SkewDeg">Angle from the nearest column axis to the beam, degrees, counterclockwise seen from above. 0 for a square joint.</param>
 public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPlateForces> Forces, double SkewDeg = 0)
 {
+    /// <summary>Further turned, the checks of the plate and the column weld along the beam no longer fit. Degrees.</summary>
+    private const double MaxSkew = 30;
+
     public static CapPlateInput? TryCreate(BeamOverColumn joint, out string reason)
     {
         reason = "";
@@ -39,6 +42,8 @@ public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPla
         {
             var (ax, ay) = zAlongBeam ? (c.Zx, c.Zy) : (yx, yy);
             skew = Math.Round(Math.Atan((ax * b.Dy - ay * b.Dx) / (ax * b.Dx + ay * b.Dy)) * 180 / Math.PI, 2);
+            if (Math.Abs(skew) > MaxSkew)
+                return Fail($"the column is turned at an angle to the beam ({Math.Abs(skew):0.#}°). Up to {MaxSkew:0}° is supported", out reason);
         }
 
         SteelGrade beamSteel, columnSteel;

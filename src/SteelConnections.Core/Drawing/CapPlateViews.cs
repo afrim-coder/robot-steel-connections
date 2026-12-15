@@ -11,7 +11,7 @@ namespace SteelConnections.Core.Drawing;
 /// </summary>
 public static class CapPlateViews
 {
-    private const double ColumnShown = 120;
+    internal const double ColumnShown = 120;
 
     /// <param name="above">The column stands on the beam: the same drawing upside down.</param>
     public static IReadOnlyList<View> All(CapPlateDesign d, bool above = false) => new[]
@@ -107,8 +107,8 @@ public static class CapPlateViews
         double bx = g.P / 2 * Math.Cos(turn) - g.G / 2 * Math.Sin(turn), by = g.P / 2 * Math.Sin(turn) + g.G / 2 * Math.Cos(turn);
         if (skewed)
         {
-            v.Leader(ext * Math.Cos(turn) - b.B / 2 * Math.Sin(turn), ext * Math.Sin(turn) + b.B / 2 * Math.Cos(turn), tx, by + 2 * t, $"beam at {Math.Abs(g.SkewDeg):0.#}° to the column");
-            v.Leader(bx, by, tx, by - 1.5 * t, $"p = {g.P:0.#} along, g = {g.G:0.#} across the beam");
+            v.Leader(ext * Math.Cos(turn) - b.B / 2 * Math.Sin(turn), ext * Math.Sin(turn) + b.B / 2 * Math.Cos(turn), tx, by + 2 * t, $"beam at {Math.Abs(g.SkewDeg):0.#}°");
+            v.Leader(bx, by, tx, by - 1.5 * t, $"p = {g.P:0.#}, g = {g.G:0.#}");
         }
         v.Leader(bx, by, tx, by, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
         v.Leader(c.H / 2 + leg / 2, c.B / 4, tx, c.B / 4, $"a = {g.ColumnWeldThroat:0.#} all round", bad.HasFlag(CapPlatePart.ColumnWeld));

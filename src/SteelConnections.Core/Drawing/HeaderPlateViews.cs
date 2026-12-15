@@ -54,8 +54,15 @@ public static class HeaderPlateViews
 
     private static View Elevation(HeaderPlateDesign d)
     {
-        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
+        ElevationOn(v, d);
+        return v.Build("Side view of the beam that ends here");
+    }
+
+    /// <param name="hanging">Height of what is drawn under the beams: the dimensions go below it.</param>
+    internal static void ElevationOn(ViewBuilder v, HeaderPlateDesign d, double hanging = 0)
+    {
+        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var (notch, past, far) = Lengths(g);
         double t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, lift = g.SecondaryTopDrop, top = -g.PlateTopFromBeamTop, low = top - g.Hp;
 
@@ -96,7 +103,7 @@ public static class HeaderPlateViews
             v.Line(-p.Tw - 1.1 * db - 10, z, g.Tp + 0.65 * db + 10, z, Stroke.Centre);
         }
 
-        double bottom = Math.Min(lift - p.H, -s.H), left = mid - p.B / 2;
+        double bottom = Math.Min(lift - p.H, -s.H) - hanging, left = mid - p.B / 2;
         if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Tp, notch, bottom - 2 * t, bottom, $"{g.NotchLength:0.#}");
         if (Strengthened(g)) v.DimH(notch, past, bottom - 2 * t, bottom, $"{g.NotchStiffenerExtension:0.#}");
         if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
@@ -114,11 +121,10 @@ public static class HeaderPlateViews
         Note(g.Tp + leg / 2, low + 14, $"a = {g.WeldThroat:0.#} both sides", Part.Weld);
         ty = Math.Min(ty, lift - p.H + p.Tf / 2);
         Note(mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, Part.Primary);
-        return v.Build("Side view of the beam that ends here");
     }
 
     /// <summary>The plate seen from the beam that runs on, without that beam.</summary>
-    private static View Front(HeaderPlateDesign d)
+    internal static View Front(HeaderPlateDesign d)
     {
         var (g, s, bad) = (d.Geometry, d.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
@@ -201,16 +207,25 @@ public static class HeaderPlateViews
     /// <summary>The beam that runs on is cut in front of the plate, or it would hide the bolts.</summary>
     public static View Create3D(HeaderPlateDesign d, double yaw = 35, double pitch = 18)
     {
-        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
+        var (g, p, s) = (d.Geometry, d.Members.Primary, d.Members.Secondary);
         var scene = new Scene3D(yaw, pitch);
-        var (notch, past, far) = Lengths(g);
-        double leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, web = s.Tw / 2, db = g.Bolt.D, lift = g.SecondaryTopDrop;
-        double top = -g.PlateTopFromBeamTop, low = top - g.Hp, front = -g.Bp / 2 - 8, back = s.B / 2 + 60, td = g.WebDoublerThickness;
+        double mid = -p.Tw / 2, lift = g.SecondaryTopDrop, front = -g.Bp / 2 - 8, back = s.B / 2 + 60;
 
         // Beams stay in their own colour: red would hide the bolts. The flat views show them in red.
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, lift - p.Tf, lift, Tone.Column);
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, lift - p.H, lift - p.H + p.Tf, Tone.Column);
         scene.Box(-p.Tw, 0, front, back, lift - p.H + p.Tf, lift - p.Tf, Tone.Column);
+        EndingBeam(scene, d);
+        return scene.Build("3D view, front beam cut away (drag to turn)");
+    }
+
+    /// <summary>The beam that ends here with its plate and bolts.</summary>
+    internal static void EndingBeam(Scene3D scene, HeaderPlateDesign d)
+    {
+        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
+        var (notch, past, far) = Lengths(g);
+        double leg = g.WeldThroat * Math.Sqrt(2), web = s.Tw / 2, db = g.Bolt.D, td = g.WebDoublerThickness;
+        double top = -g.PlateTopFromBeamTop, low = top - g.Hp;
         double upper = -Math.Max(g.NotchTop, s.Tf), under = -s.H + Math.Max(g.NotchBottom, s.Tf);
         scene.Box(g.Tp, notch, -web, web, under, upper, Tone.Beam);
         scene.Box(notch, far, -web, web, -s.H + s.Tf, -s.Tf, Tone.Beam);
@@ -245,7 +260,7 @@ public static class HeaderPlateViews
                 scene.PrismX(y, z, g.Bolt.Dm / 2, 6, -p.Tw - 0.8 * db, -p.Tw, tone);
                 scene.PrismX(y, z, db / 2, 10, -p.Tw - 1.1 * db, -p.Tw - 0.8 * db, tone);
             }
-        return scene.Build("3D view, front beam cut away (drag to turn)");
+        scene.Bias = 0;
     }
 
     private static IEnumerable<double> Rows(HeaderPlateGeometry g) => Enumerable.Range(0, g.Rows).Select(i => -g.PlateTopFromBeamTop - g.E1 - i * g.P1);

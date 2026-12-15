@@ -8,6 +8,7 @@ using System.Threading;
 using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.CapPlate;
+using SteelConnections.Core.Connections.Corner;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Reporting;
@@ -40,9 +41,10 @@ public sealed class NodeReport
         var (cases, refused) = (new List<ConnectionCase>(), new List<(string, string)>());
         if (joint != null)
             foreach (var type in ConnectionTypes.All)
-                if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else refused.Add((type.Name, why));
-        // A type that works comes before one that does not.
-        Cases = cases.Count < 2 ? cases : cases.OrderByDescending(c => c.Design(Annex).Passes).ToList();
+                if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else if (!refused.Contains((type.Name, why))) refused.Add((type.Name, why));
+        // A type that works comes before one that does not. Of two ways to make a corner, the one with more reserve comes first.
+        Cases = cases.Count < 2 ? cases : cases.Select(c => (Case: c, Result: c.Design(Annex))).OrderByDescending(c => c.Result.Passes)
+            .ThenBy(c => c.Case is CornerCase ? c.Result.Critical?.Utilization : 0).Select(c => c.Case).ToList();
         _refused = refused;
         if (cases.Count > 0) Choose(Cases[0]);
     }
@@ -95,7 +97,7 @@ public sealed class NodeReport
     }
 
     public string FemText() => Design is null ? ""
-        : !CanRunFem ? $"There is no FEM for this connection yet. Only a cap plate on one column below the beam has it."
+        : !CanRunFem ? $"There is no FEM for this connection yet. Only a cap plate on one column below the beam, square to it, has it."
         : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
         : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
           + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";
@@ -122,7 +124,7 @@ public sealed class NodeReport
 
     public string PdfFileName()
     {
-        string name = $"{ProjectName} - node {Node} - {Design?.Case.Type.Name.ToLowerInvariant()}.pdf";
+        string name = $"{ProjectName} - node {Node} - {Design?.Case.Name.ToLowerInvariant().Replace(":", "")}.pdf";
         foreach (char c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         return name;
     }

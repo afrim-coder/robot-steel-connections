@@ -3,6 +3,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.BasePlate;
 using SteelConnections.Core.Connections.CapPlate;
+using SteelConnections.Core.Connections.Corner;
 using SteelConnections.Core.Connections.FinPlate;
 using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Joints;
@@ -44,6 +45,60 @@ public class ConnectionTypeTests
         Bar(8, false, 0, 0, -1, Shs, -241.2, 0, 0, 0), Bar(22, true, 0, 0, 1, Shs, -118.6, 0, 0, 0), Bar(17, true, 0, 1, 0, Hea200, 0, 0, 122.6, -13.3),
     });
     internal static JointInfo Node21() => new(21, new[] { Bar(11, true, 0, 0, 1, Shs, -489.8, 0.4, -2.2, 0) }, "Pinned");
+
+    /// <summary>Beam 27 ends on column 25 at about 10 degrees. Forces and local axes as in the model.</summary>
+    internal static JointInfo Node30()
+    {
+        var (dx, dy) = (0.46, -2.616992559); double l = System.Math.Sqrt(dx * dx + dy * dy);
+        return new(30, new[]
+        {
+            new JointMember(25, false, 0, 0, -1, Shs, "S 355", new[] { new ForceSet("2: ULS", -41238.967, 757.512, -4367.395, -4149, -5918488.3, -1040322.1) }, 0, 1),
+            new JointMember(27, true, dx / l, dy / l, 0, Hea200, "S 355", new[] { new ForceSet("2: ULS", -4432.591, -10.010, 41238.967, 3.95, -6009224.0, -4149.2) }),
+        });
+    }
+    /// <summary>Beams 17 and 18 meet square on column 9.</summary>
+    internal static JointInfo Node18() => new(18, new[]
+    {
+        Bar(9, false, 0, 0, -1, Shs, -237.036, 1.625, 2.790, 8.371, -4.874), Bar(17, false, 0, 1, 0, Hea200, 0.1, -0.5, -119.143, -8.819, 1.4),
+        Bar(18, true, 1, 0, 0, Hea200, -1.1, 2.9, 117.893, -4.889, 1.4),
+    });
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void Forces_of_a_turned_column_are_the_end_forces_of_the_beam(int mirror)
+    {
+        // Mirrored in the y-z plane, as node 31 is to node 30: x, and what turns about y or z, changes sign
+        var j = Node30() with { Members = Node30().Members.Select(m => m with { Dx = mirror * m.Dx,
+            Forces = m.Forces.Select(f => m.Bar == 25 ? f with { Vy = mirror * f.Vy, Mz = mirror * f.Mz } : f).ToArray() }).ToArray() };
+        var c = (CapPlateCase)ConnectionTypes.All[0].TryCreate(j, out _)!;
+        var f = Assert.Single(c.Input.Forces);
+        Assert.Equal(-9.97 * -mirror, c.Input.SkewDeg, 2);
+        Assert.Equal((4433, 10, 6009, 1), (System.Math.Round(System.Math.Abs(f.Vx)), System.Math.Round(System.Math.Abs(f.Vy)), System.Math.Round(System.Math.Abs(f.MAboutY) / 1e3), System.Math.Ceiling(System.Math.Abs(f.MAboutX) / 1e3)));
+        var d = (CapPlateResult)c.Design(NationalAnnex.Netherlands);
+        Assert.True(d.Passes && !d.HasFem);
+        Assert.Contains(d.Warnings, w => w.StartsWith("Assumption"));
+    }
+
+    [Fact]
+    public void A_corner_can_be_made_two_ways()
+    {
+        var found = ConnectionTypes.All.Select(t => t.TryCreate(Node18(), out _)).OfType<CornerCase>().ToList();
+        Assert.Equal(new[] { "Corner: 17 on column", "Corner: 18 on column" }, found.Select(c => c.Name));
+        Assert.All(found, c =>
+        {
+            Assert.DoesNotContain(c.Warnings, w => w.Contains("differ") || w.Contains("but the column"));   // both beams together give the column force
+            var d = c.Design(NationalAnnex.Netherlands);
+            Assert.True(d.Passes);
+            Assert.StartsWith("Assumption", d.Warnings[0]);
+            var g = (CornerGeometry)d.Geometry;
+            Assert.Equal(g.Cap.BeamEndDistance, g.Header.PrimaryEndDistance);
+            Assert.Equal(d.Governing.Count, d.Governing.Select(x => x.Name).Distinct().Count());
+            Assert.Equal(4, d.Views().Count);
+            Assert.NotEmpty(d.View3D().Primitives);
+        });
+        Assert.Equal((118, 119), (System.Math.Round(System.Math.Abs(found[0].Header.EndForces[0].V) / 1e3), System.Math.Round(System.Math.Abs(found[1].Header.EndForces[0].V) / 1e3)));
+    }
 
     [Fact]
     public void Finds_the_type_for_each_joint()
@@ -175,9 +230,11 @@ public class ConnectionTypeTests
     [InlineData(20)]
     [InlineData(6)]
     [InlineData(16)]
+    [InlineData(30)]
+    [InlineData(18)]
     public void Ribbon_values_give_the_same_geometry(int node)
     {
-        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), 20 => Node20(), 6 => Node6(), 16 => Node16(), _ => Node21() }, out _)).First(x => x != null)!;
+        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), 20 => Node20(), 6 => Node6(), 16 => Node16(), 30 => Node30(), 18 => Node18(), _ => Node21() }, out _)).First(x => x != null)!;
         var d = c.Design(NationalAnnex.Netherlands);
         var fields = c.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(d.Geometry, c.Geometry(fields));
