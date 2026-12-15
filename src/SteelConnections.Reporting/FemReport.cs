@@ -254,10 +254,10 @@ public static class FemReport
 
         s.AddParagraph("Comparison with the hand formulas", StyleNames.Heading1);
         s.AddParagraph($"The connection report checks each part with the formulas of EN 1993 at 100 % of the load, in the combination that is worst for that part. The FEM results below are for {f.CaseName} at {At(f)}. "
-            + "The two methods are independent, so small differences are normal.");
+            + "The two methods are independent and simplify in different ways, so bolt forces can differ a lot.");
         var c = ConnectionReport.Table(s, 62, 54, 54);
         ConnectionReport.Head(c, "", "Hand formulas", "FEM");
-        static string Load(CheckResult r) => r.Utilization > 0 ? $"{1 / r.Utilization:P0} of the load" : "";
+        static string Load(CheckResult r) => r.Utilization < 0.5 ? "More than twice the load" : $"About {1 / r.Utilization:P0} of the load";
         if (d.Governing.Where(d.IsMemberCheck).OrderByDescending(r => r.Utilization).FirstOrDefault() is { } member)
             ConnectionReport.Cells(c, "Load the beam can carry", $"{Load(member)} ({member.Utilization:P0} used)", f.FullLoad ? "The full load or more" : $"{Percent(f.LoadFactor)}, most strain in the {f.MaxStrainPart}");
         if (d.Governing.Where(r => !d.IsMemberCheck(r)).OrderByDescending(r => r.Utilization).FirstOrDefault() is { } part)

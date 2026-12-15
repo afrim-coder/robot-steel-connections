@@ -280,7 +280,7 @@ public static class CapPlateFem
             StopReason = time > 0.999 ? "" : within.Count < steps.Count || output.Stopped
                 ? $"The strain passes 5 % {(within.Count < steps.Count ? $"between {time:P0} and {steps[within.Count].Key:P0}" : $"above {time:P0}")} of the load" : $"The steel gives way above {time:P0} of the load",
             MaxDisplacement = disp.Values.Max(v => v.Length), MaxStress = topStress.Value, MaxPlasticStrain = topStrain.Value,
-            MaxStressPart = PartName(parts[topStress.Key]), MaxStrainPart = PartName(parts[topStrain.Key]), Bolts = BoltsAt(tables),
+            MaxStressPart = PartName(parts[topStress.Key]), MaxStrainPart = topStrain.Value > 0 ? PartName(parts[topStrain.Key]) : "no part", Bolts = BoltsAt(tables),
             BoltSteps = within.Select(s => (s.Key, (IReadOnlyList<FemBolt>)BoltsAt(s.Value))).ToList(),
             ColumnReaction = reaction is null ? double.NaN : reaction[reaction.Length - 1], RobotColumnForce = loads.Column.Fz * time, Seconds = seconds,
         };
