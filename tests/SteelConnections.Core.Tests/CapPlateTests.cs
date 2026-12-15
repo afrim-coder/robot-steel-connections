@@ -18,10 +18,10 @@ public class CapPlateTests
 
     // Papentorenvest node 22, ULS 1.35 DL1 (forces read from Robot, N and N·mm).
     private static readonly CapPlateForces Combo2 =
-        new("2: ULS 1.35 DL1", NColumn: -488.4e3, Vx: 2.2e3, Vy: 0, MAboutY: 6.7e6, MAboutX: 0, MBeam: 182.5e6);
+        new("2: ULS 1.35 DL1", NColumn: -488.4e3, Vx: 2.2e3, Vy: 0, MAboutY: 6.7e6, MAboutX: 0, MBeam: 182.5e6, VBeam: 278.2e3);
 
     [Fact] public void HEA200_plastic_modulus_matches_tables() =>
-        Assert.Equal(429.5e3, HEA200.WplY, -2);   // tables: 429.5 cm³
+        Assert.Equal(429.5e3, HEA200.WplY, 50.0);   // tables: 429.5 cm³
 
     [Fact] public void HEA200_web_transverse_resistance_hand_calc()
     {
@@ -38,6 +38,15 @@ public class CapPlateTests
         var inter = d.Outcome.Governing.Single(c => c.Name.StartsWith("Beam web, transverse force + bending"));
         Assert.False(inter.Passes);              // 0.896 + 0.8·1.197 = 1.85 > 1.4
         Assert.False(d.BeamMemberPasses);        // 182.5 kNm > 152.5 kNm
+    }
+
+    [Fact] public void Node22_beam_moment_resistance_reduced_for_shear()
+    {
+        // V/Vpl = 278.2/370.6 = 0.751 → ρ = 0.251 → My,V,Rd = 148.3 kNm (hand calc)
+        var g = new CapPlateGeometry(20, 260, 200, SteelGrade.S355, BoltSize.Get("M20"), BoltGrade.G8_8,
+            P: 190, G: 120, ColumnWeldThroat: 6);
+        var beam = CapPlateChecks.Run(Node22, g, Combo2, NL).Single(c => c.Name.StartsWith("Beam bending"));
+        Assert.Equal(148.28e6, beam.Rd, 0.05e6);
     }
 
     [Fact] public void Node22_design_finds_passing_connection_with_stiffeners()

@@ -13,7 +13,7 @@ public sealed record ISection(string Name, double H, double B, double Tw, double
     /// <summary>Plastic modulus about y-y, mm³ (includes root fillets).</summary>
     public double WplY => B * Tf * (H - Tf) + Tw * Math.Pow(H - 2 * Tf, 2) / 4
                           + (4 - Math.PI) * R * R * (H / 2 - Tf - (10 - 3 * Math.PI) / (12 - 3 * Math.PI) * R);
-    /// <summary>Shear area for load parallel to web, EN 1993-1-1 §6.2.6(3)a, η = 1.0 (conservative per NL NA? verify).</summary>
+    /// <summary>Shear area for load parallel to web, EN 1993-1-1 §6.2.6(3)a, taking η = 1.0 (conservative).</summary>
     public double AvZ => Math.Max(A - 2 * B * Tf + (Tw + 2 * R) * Tf, Hw * Tw);
 }
 
