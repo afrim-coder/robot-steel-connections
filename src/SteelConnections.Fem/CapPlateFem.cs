@@ -119,12 +119,16 @@ public sealed class CapPlateFemResult
 public static class CapPlateFem
 {
     /// <summary>Cut positions that fit in the bars: beam half length and column length below the plate, mm.</summary>
-    public static CapPlateMesher.Options Size(CapPlateMembers m, CapPlateGeometry g, double shortestBeam, double columnLength)
+    /// <param name="elementSize">Element size near the joint, mm (2.5× that further out). 8 mm gives smooth results on
+    /// HEA200 / SHS100 joints in about a minute; 15 mm is the quick preview.</param>
+    public static CapPlateMesher.Options Size(CapPlateMembers m, CapPlateGeometry g, double shortestBeam, double columnLength,
+        double elementSize = 8)
     {
         double beam = Math.Max(2 * m.Beam.H, g.Lp / 2 + m.Beam.H), column = Math.Max(2 * m.Column.H, 200);
         beam = Math.Min(beam, 0.95 * shortestBeam); column = Math.Min(column, 0.95 * columnLength - m.Beam.H / 2 - g.Tp);
         if (beam < g.Lp / 2 + 20 || column < 50) throw new InvalidOperationException("The bars at this node are too short for an FEM model.");
-        return new CapPlateMesher.Options(ElementSize: 15, BeamHalfLength: beam, ColumnLength: column);
+        return new CapPlateMesher.Options(ElementSize: elementSize, BeamHalfLength: beam, ColumnLength: column,
+            PlateLayers: elementSize <= 10 ? 3 : 2);
     }
 
     /// <summary>Distance along the column from the node to the bottom cut. The node is at mid-height of the beam.</summary>
