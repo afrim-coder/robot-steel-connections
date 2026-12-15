@@ -43,7 +43,7 @@ public sealed class NodeReport
             foreach (var type in ConnectionTypes.All)
                 if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else if (!refused.Contains((type.Name, why))) refused.Add((type.Name, why));
         // A type that works comes before one that does not. Of two ways to make a corner, the one with more reserve comes first.
-        Cases = cases.Count < 2 ? cases : cases.Select(c => (Case: c, Result: c.Design(Annex))).OrderByDescending(c => c.Result.Passes)
+        Cases = cases.Count < 2 ? cases : cases.Select(c => (Case: c, Result: c.Design(Annex))).OrderByDescending(c => c.Result.Passes && c.Result.Missing == "").ThenByDescending(c => c.Result.Passes)
             .ThenBy(c => c.Case is CornerCase ? c.Result.Critical?.Utilization : 0).Select(c => c.Case).ToList();
         _refused = refused;
         if (cases.Count > 0) Choose(Cases[0]);
@@ -145,7 +145,7 @@ public sealed class NodeReport
         if (Design is null) return "";
         var c = Design.Critical;
         var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x)).OrderByDescending(x => x.Utilization)).Where(x => !x.Passes).Select(x => x.Name).ToList();
-        return (failed.Count == 0 ? "CONNECTION PASSES" : "CONNECTION FAILS" + (Edited ? "" : ", no passing design found, closest one shown")
+        return (failed.Count == 0 ? Design.Missing == "" ? "CONNECTION PASSES" : $"DESIGN NOT COMPLETE: {Design.Missing}. The other parts pass" : "CONNECTION FAILS" + (Edited ? "" : ", no passing design found, closest one shown")
                 + ": " + failed[0] + (failed.Count > 1 ? $" and {failed.Count - 1} more" : ""))
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
             + Environment.NewLine + (!Edited ? "Proposed: " : "Your version: ") + Design.Geometry.Describe() + "."

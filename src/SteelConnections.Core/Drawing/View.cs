@@ -38,6 +38,8 @@ public sealed class ViewBuilder
 
     /// <summary>Turns what is added next about the origin, degrees counterclockwise. Text stays level.</summary>
     public double Turn { get; set; }
+    /// <summary>Mirrors what is added next left to right: x becomes this sum minus x.</summary>
+    public double? Flip { get; set; }
     /// <summary>Moves what is added next.</summary>
     public (double X, double Y) Shift { get; set; }
 
@@ -46,10 +48,11 @@ public sealed class ViewBuilder
         double a = Turn * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
         Pt M(Pt q)
         {
+            if (Flip is { } f) q = new(f - q.X, q.Y);
             if (Turn != 0) q = new(q.X * cos - q.Y * sin, q.X * sin + q.Y * cos);
             return new(q.X + Shift.X, (Mirror is { } h ? h - q.Y : q.Y) + Shift.Y);
         }
-        return Mirror is null && Turn == 0 && Shift == (0, 0) ? p : p switch
+        return Mirror is null && Flip is null && Turn == 0 && Shift == (0, 0) ? p : p switch
         {
             Polygon g => g with { Points = g.Points.Select(M).ToList() },
             Line l => new Line(M(l.A), M(l.B), l.Stroke),

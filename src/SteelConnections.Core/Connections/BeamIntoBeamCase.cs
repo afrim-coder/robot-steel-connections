@@ -7,12 +7,9 @@ using SteelConnections.Core.Sections;
 
 namespace SteelConnections.Core.Connections;
 
-/// <summary>What all hinged connections of a beam that ends against a beam have in common.</summary>
+/// <summary>What all connections of a beam that ends against a beam have in common.</summary>
 public abstract class BeamIntoBeamCase : ConnectionCase
 {
-    /// <summary>End moments above this part of the beam's plastic moment get a warning: the connection is designed as a hinge.</summary>
-    private const double SmallMoment = 0.05;
-
     protected BeamIntoBeamCase(IConnectionType type, BeamIntoBeam joint)
     {
         Type = type; Joint = joint;
@@ -33,6 +30,21 @@ public abstract class BeamIntoBeamCase : ConnectionCase
     /// <summary>Which forces the connection is designed for.</summary>
     protected abstract string ForceNote { get; }
 
+    /// <summary>The connection works as a hinge.</summary>
+    protected virtual bool Pinned => true;
+
+    /// <summary>The bar end in Robot and the connection must both be hinged or both be rigid.</summary>
+    private string? Fixity()
+    {
+        if (Pinned)
+            return Joint.Secondary.Released ? null
+                : $"Robot models the end of beam {Joint.Secondary.Bar} as rigid. The forces include a moment of {M(Joint.Forces.Max(f => Math.Abs(f.My)))} kNm that this pinned connection does not carry. Release the bar end in Robot and calculate again"
+                    + (Joint.OnColumn ? "." : ", or choose a moment connection.");
+        var released = new[] { Joint.Secondary, Joint.Opposite }.Where(m => m is { Released: true }).Select(m => m!.Bar).ToList();
+        return released.Count == 0 ? null
+            : $"The end of beam {string.Join(" and ", released)} is released in Robot, so the moment from Robot is zero and this moment connection is not designed for one. Make the bar end rigid in Robot and calculate again, or choose a pinned connection.";
+    }
+
     public override string Describe()
     {
         var most = Joint.Forces.OrderByDescending(f => Math.Abs(f.V)).First();
@@ -50,8 +62,7 @@ public abstract class BeamIntoBeamCase : ConnectionCase
         get
         {
             var list = Joint.Warnings.ToList();
-            foreach (var f in Joint.Forces.Where(f => Math.Abs(f.My) > SmallMoment * Secondary.WplY * SecondarySteel.Fy(Secondary.Tf)))
-                list.Add($"{f.CaseName}: the beam end carries {M(Math.Abs(f.My))} kNm in Robot, but a {Type.Name.ToLowerInvariant()} works as a hinge. Add a release in the model or use a stiffer connection.");
+            if (Fixity() is { } fixity) list.Insert(0, fixity);
             if (Math.Abs(Primary.H - Secondary.H) > 0.5)
                 list.Add("The beams have different depths. The design starts with their tops at one level; in Robot their centre lines are at one level. Set Level drop if needed.");
             return list;

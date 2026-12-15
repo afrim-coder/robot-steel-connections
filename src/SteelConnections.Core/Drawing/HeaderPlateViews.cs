@@ -28,10 +28,10 @@ public static class HeaderPlateViews
     public static IReadOnlyList<View> All(HeaderPlateDesign d) => new[] { Elevation(d), Front(d), Plan(d) };
 
     /// <summary>End of the notch, of the strengthening, and of the beam as drawn.</summary>
-    private static (double Notch, double Past, double Far) Lengths(HeaderPlateGeometry g)
+    private static (double Notch, double Past, double Far) Lengths(HeaderPlateGeometry g, double reach = 0)
     {
         double notch = g.Tp + g.NotchLength, past = notch + g.NotchStiffenerExtension;
-        return (notch, past, (Strengthened(g) ? past : Math.Max(notch, 100)) + 60);
+        return (notch, past, Math.Max(reach, (Strengthened(g) ? past : Math.Max(notch, 100)) + 60));
     }
     private static bool Strengthened(HeaderPlateGeometry g) => g.HasNotchStiffeners || g.WebDoublerThickness > 0;
 
@@ -60,10 +60,12 @@ public static class HeaderPlateViews
     }
 
     /// <param name="hanging">Height of what is drawn under the beams: the dimensions go below it.</param>
-    internal static void ElevationOn(ViewBuilder v, HeaderPlateDesign d, double hanging = 0)
+    /// <param name="reach">Draw the beam at least to here.</param>
+    /// <param name="bothSides">The same beam ends on the other side.</param>
+    internal static void ElevationOn(ViewBuilder v, HeaderPlateDesign d, double hanging = 0, double reach = 0, bool bothSides = false)
     {
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
-        var (notch, past, far) = Lengths(g);
+        var (notch, past, far) = Lengths(g, reach);
         double t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, lift = g.SecondaryTopDrop, top = -g.PlateTopFromBeamTop, low = top - g.Hp;
 
         // The beam that runs on, cut through
@@ -71,8 +73,37 @@ public static class HeaderPlateViews
         v.Rect(mid - p.B / 2, lift - p.H, mid + p.B / 2, lift - p.H + p.Tf, Tone.Column, Ink(bad, Part.Primary));
         v.Rect(-p.Tw, lift - p.H + p.Tf, 0, lift - p.Tf, Tone.Column, Ink(bad, Part.Primary));
 
-        // The beam that ends here, with its notches and what strengthens them
         double upper = -g.NotchTop, under = -s.H + g.NotchBottom;
+        if (bothSides) { v.Flip = -p.Tw; EndingBeamOn(v, d, far); v.Flip = null; }
+        EndingBeamOn(v, d, far);
+
+        double bottom = Math.Min(lift - p.H, -s.H) - hanging, left = mid - p.B / 2;
+        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Tp, notch, bottom - 2 * t, bottom, $"{g.NotchLength:0.#}");
+        if (Strengthened(g)) v.DimH(notch, past, bottom - 2 * t, bottom, $"{g.NotchStiffenerExtension:0.#}");
+        if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
+        v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
+        if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");
+        if (lift > 0) v.DimV(0, lift, left - 1.5 * t, left, $"{lift:0.#}");
+
+        double tx = far + 3.5 * t, step = 1.8 * t, ty = -0.5 * t;
+        void Note(double x, double z, string text, Part part) { v.Leader(x, z, tx, ty, text, bad.HasFlag(part)); ty -= step; }
+        Note(far - 10, -s.Tf / 2, s.Name, Part.Secondary);
+        if (g.HasNotchStiffeners && Stiffeners(d).Any())
+            Note(past - 8, (Stiffeners(d).First().Low + Stiffeners(d).First().High) / 2, $"2 × {g.NotchStiffenerOutstand:0.#}×{g.NotchStiffenerThickness:0.#} per notch", Part.Secondary);
+        if (g.WebDoublerThickness > 0) Note(past - 20, (Doubler(d).Low + Doubler(d).High) / 2, $"web doubler t = {g.WebDoublerThickness:0.#}", Part.Secondary);
+        Note(g.Tp / 2, low + 8, $"plate t = {g.Tp:0.#}, {g.PlateSteel}", Part.Plate);
+        Note(g.Tp + leg / 2, low + 14, $"a = {g.WeldThroat:0.#} both sides", Part.Weld);
+        ty = Math.Min(ty, lift - p.H + p.Tf / 2);
+        Note(mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, Part.Primary);
+    }
+
+    /// <summary>The beam that ends here from the side, with its notches and what strengthens them, its plate and bolts.</summary>
+    private static void EndingBeamOn(ViewBuilder v, HeaderPlateDesign d, double far)
+    {
+        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
+        var (notch, past, _) = Lengths(g);
+        double leg = g.WeldThroat * Math.Sqrt(2), top = -g.PlateTopFromBeamTop, low = top - g.Hp, upper = -g.NotchTop, under = -s.H + g.NotchBottom;
+
         var outline = new List<Pt> { new(g.Tp, under), new(g.Tp, upper) };
         if (g.NotchTop > 0) { outline.Add(new(notch, upper)); outline.Add(new(notch, 0)); }
         outline.Add(new(far, 0)); outline.Add(new(far, -s.H));
@@ -102,25 +133,6 @@ public static class HeaderPlateViews
             v.Rect(g.Tp, z - w, g.Tp + 0.65 * db, z + w, tone, ink);
             v.Line(-p.Tw - 1.1 * db - 10, z, g.Tp + 0.65 * db + 10, z, Stroke.Centre);
         }
-
-        double bottom = Math.Min(lift - p.H, -s.H) - hanging, left = mid - p.B / 2;
-        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Tp, notch, bottom - 2 * t, bottom, $"{g.NotchLength:0.#}");
-        if (Strengthened(g)) v.DimH(notch, past, bottom - 2 * t, bottom, $"{g.NotchStiffenerExtension:0.#}");
-        if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
-        v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
-        if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");
-        if (lift > 0) v.DimV(0, lift, left - 1.5 * t, left, $"{lift:0.#}");
-
-        double tx = far + 3.5 * t, step = 1.8 * t, ty = -0.5 * t;
-        void Note(double x, double z, string text, Part part) { v.Leader(x, z, tx, ty, text, bad.HasFlag(part)); ty -= step; }
-        Note(far - 10, -s.Tf / 2, s.Name, Part.Secondary);
-        if (g.HasNotchStiffeners && Stiffeners(d).Any())
-            Note(past - 8, (Stiffeners(d).First().Low + Stiffeners(d).First().High) / 2, $"2 × {g.NotchStiffenerOutstand:0.#}×{g.NotchStiffenerThickness:0.#} per notch", Part.Secondary);
-        if (g.WebDoublerThickness > 0) Note(past - 20, (Doubler(d).Low + Doubler(d).High) / 2, $"web doubler t = {g.WebDoublerThickness:0.#}", Part.Secondary);
-        Note(g.Tp / 2, low + 8, $"plate t = {g.Tp:0.#}, {g.PlateSteel}", Part.Plate);
-        Note(g.Tp + leg / 2, low + 14, $"a = {g.WeldThroat:0.#} both sides", Part.Weld);
-        ty = Math.Min(ty, lift - p.H + p.Tf / 2);
-        Note(mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, Part.Primary);
     }
 
     /// <summary>The plate seen from the beam that runs on, without that beam.</summary>
@@ -220,10 +232,10 @@ public static class HeaderPlateViews
     }
 
     /// <summary>The beam that ends here with its plate and bolts.</summary>
-    internal static void EndingBeam(Scene3D scene, HeaderPlateDesign d)
+    internal static void EndingBeam(Scene3D scene, HeaderPlateDesign d, double reach = 0)
     {
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
-        var (notch, past, far) = Lengths(g);
+        var (notch, past, far) = Lengths(g, reach);
         double leg = g.WeldThroat * Math.Sqrt(2), web = s.Tw / 2, db = g.Bolt.D, td = g.WebDoublerThickness;
         double top = -g.PlateTopFromBeamTop, low = top - g.Hp;
         double upper = -Math.Max(g.NotchTop, s.Tf), under = -s.H + Math.Max(g.NotchBottom, s.Tf);

@@ -5,6 +5,7 @@ using SteelConnections.Core.Connections.BasePlate;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Connections.Corner;
 using SteelConnections.Core.Connections.FinPlate;
+using SteelConnections.Core.Connections.FlangePlate;
 using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
@@ -106,7 +107,7 @@ public class ConnectionTypeTests
         Assert.Equal("Cap plate", Fits(Node22()));
         Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
-        Assert.Equal("Fin plate, Header plate", Fits(Node20()));
+        Assert.Equal("Fin plate, Header plate, Moment: flange plates", Fits(Node20()));
         Assert.Equal("Cap plate", Fits(Node6()));
         Assert.Equal("Cap plate", Fits(Node16()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air
@@ -134,7 +135,8 @@ public class ConnectionTypeTests
         var c = (FinPlateCase)new FinPlateType().TryCreate(Node20(), out _)!;
         Assert.Equal((21, 18), (c.Joint.Secondary.Bar, c.Joint.Primary.Bar));
         Assert.Equal(188.6e3, System.Math.Abs(Assert.Single(c.EndForces).V), 1.0);
-        Assert.Empty(c.Warnings);   // shears balance, hardly any moment
+        Assert.Contains("rigid", Assert.Single(c.Warnings));   // shears balance
+        Assert.Empty(new FinPlateType().TryCreate(Released(Node20()), out _)!.Warnings);
         var d = c.Design(NationalAnnex.Netherlands);
         Assert.False(d.Passes);
         Assert.Contains(d.Warnings, w => w.Contains("header plate"));
@@ -176,7 +178,7 @@ public class ConnectionTypeTests
     [Fact]
     public void A_header_plate_design_goes_to_the_ribbon_and_back()
     {
-        var c = (HeaderPlateCase)new HeaderPlateType().TryCreate(Node20(), out _)!;
+        var c = (HeaderPlateCase)new HeaderPlateType().TryCreate(Released(Node20()), out _)!;
         Assert.Empty(c.Warnings);
         var d = c.Design(NationalAnnex.Netherlands);
         var g = (HeaderPlateGeometry)d.Geometry;
@@ -190,6 +192,48 @@ public class ConnectionTypeTests
                 q => Assert.True(q.Light is >= 0 and <= 1 && q.Points.All(p => double.IsFinite(p.X) && double.IsFinite(p.Y))));
 
         System.Collections.Generic.Dictionary<string, object> Values(HeaderPlateGeometry x) => c.Fields(x).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+    }
+
+    private static JointInfo Released(JointInfo j) => j with { Members = j.Members.Select(m => m with { Released = true }).ToArray() };
+    /// <summary>Beams 15 and 16 end on both sides of bar 18. Not in the model.</summary>
+    private static JointInfo Crossing(double my15, double v15, double my16, double v16) => new(99, new[]
+    {
+        Bar(18, true, -1, 0, 0, Hea200, 0, 0, -(v15 + v16) / 2, 50), Bar(18, false, 1, 0, 0, Hea200, 0, 0, (v15 + v16) / 2, 50),
+        Bar(15, false, 0, 1, 0, Hea200, 0, 0, -v15, my15), Bar(16, true, 0, -1, 0, Hea200, 0, 0, v16, my16),
+    });
+
+    [Fact]
+    public void Flange_plates_carry_the_moment_over_the_beam()
+    {
+        var c = (FlangePlateCase)new FlangePlateType().TryCreate(Crossing(-20, 60, -20, 60), out _)!;
+        Assert.Empty(c.Warnings);
+        Assert.Equal(new[] { (20e6, 20e6), (20e6, 20e6) }, c.EndForces.Select(f => (f.M, f.MOther)));   // hogging is positive
+        var d = (FlangePlateResult)c.Design(NationalAnnex.Netherlands);
+        Assert.True(d.Passes);
+        Assert.Equal("", d.Missing);
+        Assert.DoesNotContain(d.Warnings, w => w.Contains("twisted") || w.Contains("other side"));
+        Assert.Equal(20e6 / (190 + d.Design.Geometry.Tf), d.Governing.First(x => x.Name == "Flange bolts in shear").Ed, 1.0);
+        Assert.Equal(120e3, d.Governing.First(x => x.Name.Contains("Primary web, local shear")).Ed, 1.0);   // both beams hang on this web
+        Assert.Equal(60e3, d.Governing.First(x => x.Name.Contains("Secondary web shear")).Ed, 1.0);
+        Assert.All(new[] { d, c.Verify(((FlangePlateGeometry)d.Geometry) with { Tf = 4, RowsPerSide = 3 }, NationalAnnex.Netherlands) },
+            x => Assert.All(x.Views().Append(x.View3D()), w => Assert.NotEmpty(w.Primitives)));
+
+        var uneven = new FlangePlateType().TryCreate(Crossing(-20, 60, -12, 60), out _)!.Design(NationalAnnex.Netherlands);
+        Assert.Contains(uneven.Warnings, w => w.Contains("8.0 kNm"));
+        Assert.Null(new HeaderPlateType().TryCreate(Crossing(-20, 60, -20, 60), out string why));
+        Assert.Contains("both sides", why);
+    }
+
+    [Fact]
+    public void The_connection_must_match_the_bar_end_in_Robot()
+    {
+        var rigid = new FlangePlateType().TryCreate(Node20(), out _)!;
+        Assert.Empty(rigid.Warnings);
+        Assert.Contains("not designed", rigid.Design(NationalAnnex.Netherlands).Missing);   // nothing on the other side
+        Assert.Contains("released", Assert.Single(new FlangePlateType().TryCreate(Released(Node20()), out _)!.Warnings));
+        Assert.Contains("0.7 kNm", Assert.Single(new HeaderPlateType().TryCreate(Node20(), out _)!.Warnings));
+        var g = rigid.Design(NationalAnnex.Netherlands).Geometry;
+        Assert.Equal(g, rigid.Geometry(rigid.Fields(g).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!)));
     }
 
     [Fact]

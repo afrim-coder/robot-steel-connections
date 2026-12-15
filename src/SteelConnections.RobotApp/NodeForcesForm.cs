@@ -165,7 +165,7 @@ public sealed class NodeForcesForm : Form
     {
         Set(_warnings, string.Join(Environment.NewLine, new[] { _report.Design?.MemberWarning ?? "" }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
-        _design.ForeColor = _report.Design is { Passes: false } ? Color.Firebrick : Color.DarkGreen;
+        _design.ForeColor = _report.Design is { } d && (!d.Passes || d.Missing != "") ? Color.Firebrick : Color.DarkGreen;
         foreach (var b in _exports) b.Enabled = _report.Design != null;
         Busy(_running != null);
         Status("", false);

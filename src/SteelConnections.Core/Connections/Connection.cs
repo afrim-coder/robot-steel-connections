@@ -29,6 +29,7 @@ public static class ConnectionTypes
         new BasePlate.BasePlateType(),
         new FinPlate.FinPlateType(),
         new HeaderPlate.HeaderPlateType(),
+        new FlangePlate.FlangePlateType(),
     };
 }
 
@@ -93,6 +94,8 @@ public abstract class ConnectionDesign
     public bool Passes => Detailing.Concat(Governing.Where(c => !IsMemberCheck(c))).All(c => c.Passes);
     public CheckResult? Critical => Governing.Where(c => !IsMemberCheck(c)).OrderByDescending(c => c.Utilization).FirstOrDefault();
 
+    /// <summary>A part that this joint needs but that is not designed. Empty if there is none. The design then never counts as passed.</summary>
+    public virtual string Missing => "";
     /// <summary>A member itself is overloaded: what and by how much. Empty if not.</summary>
     public virtual string MemberWarning => "";
     public virtual IReadOnlyList<string> Warnings => Array.Empty<string>();

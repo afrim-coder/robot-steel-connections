@@ -178,7 +178,15 @@ public sealed class RobotModelReader
         dx /= len; dy /= len; dz /= len;
         int toEnd = b.NodeIsStart ? 1 : -1;
         var (zx, zy) = LocalZ(bar, dx * toEnd, dy * toEnd, dz * toEnd);
-        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy, b.At);
+        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy, b.At, Released(bar, b));
+    }
+
+    /// <summary>The bar end at the node is released for bending about its local y axis.</summary>
+    private static bool Released(IRobotBar bar, ConnectedBar b)
+    {
+        if (b.Passes || bar.HasLabel(IRobotLabelType.I_LT_BAR_RELEASE) == 0) return false;
+        return bar.GetLabel(IRobotLabelType.I_LT_BAR_RELEASE).Data is IRobotBarReleaseData data
+            && (b.NodeIsStart ? data.StartNode : data.EndNode).RY == IRobotBarEndReleaseValue.I_BERV_STD;
     }
 
     /// <summary>

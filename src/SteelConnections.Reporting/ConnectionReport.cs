@@ -177,8 +177,9 @@ public static class ConnectionReport
         s.AddParagraph();
 
         var critical = d.Critical;
-        Box(s, d.Passes ? Green : Red, d.Passes ? "CONNECTION PASSES THE CHECKS IN THIS REPORT" : "CONNECTION FAILS",
-            critical is null ? "" : $"Highest utilization {critical.Utilization:P0}: {critical.Name}, combination {critical.GoverningCombination}.");
+        bool complete = d.Missing == "";
+        Box(s, d.Passes && complete ? Green : Red, !d.Passes ? "CONNECTION FAILS" : complete ? "CONNECTION PASSES THE CHECKS IN THIS REPORT" : "DESIGN NOT COMPLETE: " + d.Missing,
+            critical is null ? "" : (d.Passes && !complete ? "The other parts pass. " : "") + $"Highest utilization {critical.Utilization:P0}: {critical.Name}, combination {critical.GoverningCombination}.");
         if (d.MemberWarning != "") Box(s, Red, "MEMBER OVERLOADED", d.MemberWarning);
         foreach (string w in info.Warnings) Box(s, Red, "WARNING", w);
 
