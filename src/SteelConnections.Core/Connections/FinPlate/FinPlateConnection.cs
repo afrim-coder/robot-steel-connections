@@ -23,51 +23,19 @@ public sealed class FinPlateType : IConnectionType
     }
 }
 
-public sealed class FinPlateCase : ConnectionCase
+public sealed class FinPlateCase : BeamIntoBeamCase
 {
-    /// <summary>End moments above this part of the beam's plastic moment get a warning: the connection is designed as a hinge.</summary>
-    private const double SmallMoment = 0.05;
-
-    public FinPlateCase(IConnectionType type, BeamIntoBeam joint)
+    public FinPlateCase(IConnectionType type, BeamIntoBeam joint) : base(type, joint)
     {
-        Type = type; Joint = joint;
-        static ISection Section(SectionSize s) => new(s.Name, s.H, s.B, s.Tw, s.Tf, s.R);
-        Members = new FinPlateMembers(Section(joint.Primary.Section), SteelGrade.Parse(joint.Primary.Material),
-            Section(joint.Secondary.Section), SteelGrade.Parse(joint.Secondary.Material));
+        Members = new FinPlateMembers(Primary, PrimarySteel, Secondary, SecondarySteel);
         EndForces = joint.Forces.Select(f => new FinPlateForces(f.CaseName, f.V, f.N)).ToList();
     }
 
-    public override IConnectionType Type { get; }
-    public BeamIntoBeam Joint { get; }
     public FinPlateMembers Members { get; }
     public IReadOnlyList<FinPlateForces> EndForces { get; }
 
     public override string Title => "Fin plate, beam into the side of a beam";
-    public override string Describe()
-    {
-        var most = EndForces.OrderByDescending(f => Math.Abs(f.V)).First();
-        return $"Beam {Joint.Secondary.Bar}, {MemberText.Of(Joint.Secondary.Section)}, ends against beam {Joint.Primary.Bar}, {MemberText.Of(Joint.Primary.Section)}."
-            + Environment.NewLine + $"Largest shear: {K(Math.Abs(most.V))} kN ({most.CaseName}).";
-    }
-    public override string Bars => $"beam that ends here {Joint.Secondary.Bar}; beam that runs on {Joint.Primary.Bar}";
-    public override IReadOnlyList<string> CaseNames => EndForces.Select(f => f.CaseName).ToList();
-    public override ForceTable Forces => new("End forces of the beam that ends here. N positive in tension. The fin plate is designed for V and for tension N. V sideways and M are not designed for.",
-        new[] { "Combination", "V (kN)", "N (kN)", "V sideways (kN)", "M (kNm)" },
-        Joint.Forces.Select(f => (IReadOnlyList<string>)new[] { f.CaseName, K(f.V), K(f.N), K(f.Vy), M(f.My) }).ToList());
-
-    public override IReadOnlyList<string> Warnings
-    {
-        get
-        {
-            var list = Joint.Warnings.ToList();
-            var (s, steel) = (Members.Secondary, Members.SecondarySteel);
-            foreach (var f in Joint.Forces.Where(f => Math.Abs(f.My) > SmallMoment * s.WplY * steel.Fy(s.Tf)))
-                list.Add($"{f.CaseName}: the beam end carries {M(Math.Abs(f.My))} kNm in Robot, but a fin plate works as a hinge. Add a release in the model or use a stiffer connection.");
-            if (Math.Abs(Members.Primary.H - s.H) > 0.5)
-                list.Add("The beams have different depths. The design starts with their tops at one level; in Robot their centre lines are at one level. Set Level drop if needed.");
-            return list;
-        }
-    }
+    protected override string ForceNote => "The fin plate is designed for V and for tension N.";
 
     public override ConnectionDesign Design(NationalAnnex na) => new FinPlateResult(this, FinPlateDesigner.Design(Members, EndForces, na), na);
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
@@ -122,12 +90,12 @@ public sealed class FinPlateResult : ConnectionDesign
     public override IReadOnlyList<string> Warnings => WeakWeb().Concat(Twist()).ToList();
 
     private IEnumerable<string> Twist() => Design.Outcome.Governing.Where(c => double.IsInfinity(c.Rd)).Select(c =>
-        $"Not checked: beam {_case.Joint.Primary.Bar} is twisted by {Math.Abs(c.Ed) / 1e6:0.0} kNm, because the load comes from one side. A floor or another beam must hold it, or it must be strong enough itself.");
+        BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, c.Ed));
 
     /// <summary>When the web left between the notches fails, no bolts or plate can repair it: say what can.</summary>
     private IEnumerable<string> WeakWeb() =>
         Design.Geometry is { NotchTop: > 0 } or { NotchBottom: > 0 } && Governing.Any(c => !c.Passes && c.Name.StartsWith("Secondary", StringComparison.Ordinal))
-            ? new[] { $"The web of beam {_case.Joint.Secondary.Bar} is too weak for a fin plate with this force. Consider a deeper beam {_case.Joint.Secondary.Bar}, or a connection with an end plate." }
+            ? new[] { $"The web of beam {_case.Joint.Secondary.Bar} is too weak for a fin plate with this force. Consider a header plate (choose it at Connection), or a deeper beam {_case.Joint.Secondary.Bar}." }
             : Array.Empty<string>();
 
     public override string NotChecked => "Not checked: twisting of the beam that runs on, and lateral and local buckling of the notched beam.";
@@ -135,8 +103,7 @@ public sealed class FinPlateResult : ConnectionDesign
     public override IReadOnlyList<string> Limitations => new[]
     {
         "The connection is designed as a hinge. The end moment and the sideways shear from Robot are not designed for.",
-        Design.Geometry.SecondaryTopDrop > 0 ? $"The top of the beam that ends here is taken {Design.Geometry.SecondaryTopDrop:0.#} mm below the top of the other beam. Check this against the drawings."
-            : "The tops of both beams are taken at one level. Check this against the drawings.",
+        BeamIntoBeamCase.Level(Design.Geometry.SecondaryTopDrop),
         "Twisting of the beam that runs on is not checked. The load comes from one side only.",
         "Lateral buckling and local buckling of the notched beam are not checked.",
     };
@@ -146,11 +113,10 @@ public sealed class FinPlateResult : ConnectionDesign
         get
         {
             var (m, g) = (Design.Members, Design.Geometry);
-            static string Beam(ISection s, SteelGrade steel) => $"{s.Name}, {steel}: h = {s.H:0.#}, b = {s.B:0.#}, tw = {s.Tw:0.#}, tf = {s.Tf:0.#}, r = {s.R:0.#} mm";
             return new[]
             {
-                ("Beam that ends here (secondary)", Beam(m.Secondary, m.SecondarySteel)),
-                ("Beam that runs on (primary)", Beam(m.Primary, m.PrimarySteel)),
+                ("Beam that ends here (secondary)", BeamIntoBeamCase.Beam(m.Secondary, m.SecondarySteel)),
+                ("Beam that runs on (primary)", BeamIntoBeamCase.Beam(m.Primary, m.PrimarySteel)),
                 ("Fin plate", $"{g.Hp:0.#} × {g.PlateWidth:0.#} × {g.Tp:0.#} mm, {g.PlateSteel}. e1 = {g.E1Plate:0.#}, e2 = {g.E2Plate:0.#} mm. Top {g.PlateTopFromBeamTop:0.#} mm below the beam top"),
                 ("Bolts", $"{g.Rows} × {g.Bolt} {g.BoltGrade}" + (g.Rows > 1 ? $", p1 = {g.P1:0.#} mm" : "") + $". First bolt {g.FirstBoltFromTop:0.#} mm below the beam top. Holes {g.Bolt.D0:0.#} mm"),
                 ("Beam end", $"Gap {g.Gap:0.#} mm{(g.Extended ? " from the flange tips" : "")}, bolts {g.E2Beam:0.#} mm from the beam end, {g.Z:0.#} mm from the web of the beam that runs on" + (g.SecondaryTopDrop > 0 ? $". Top {g.SecondaryTopDrop:0.#} mm below the top of the beam that runs on" : "")),

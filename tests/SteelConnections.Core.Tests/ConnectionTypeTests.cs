@@ -4,6 +4,7 @@ using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.BasePlate;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Connections.FinPlate;
+using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using Xunit;
@@ -50,7 +51,7 @@ public class ConnectionTypeTests
         Assert.Equal("Cap plate", Fits(Node22()));
         Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
-        Assert.Equal("Fin plate", Fits(Node20()));
+        Assert.Equal("Fin plate, Header plate", Fits(Node20()));
         Assert.Equal("Cap plate", Fits(Node6()));
         Assert.Equal("Cap plate", Fits(Node16()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air
@@ -81,7 +82,7 @@ public class ConnectionTypeTests
         Assert.Empty(c.Warnings);   // shears balance, hardly any moment
         var d = c.Design(NationalAnnex.Netherlands);
         Assert.False(d.Passes);
-        Assert.Contains(d.Warnings, w => w.Contains("deeper beam 21"));
+        Assert.Contains(d.Warnings, w => w.Contains("header plate"));
         Assert.Equal(2, d.Views().Count);
         Assert.NotEmpty(d.View3D().Primitives);
 
@@ -115,6 +116,28 @@ public class ConnectionTypeTests
         var low = c.Verify(g with { NotchTop = 0, NotchBottom = 60, SecondaryTopDrop = 30 }, NationalAnnex.Netherlands);
         Assert.DoesNotContain(low.Detailing, x => !x.Passes && x.Name.Contains("notch clears"));
         Assert.Equal(low.Geometry, c.Geometry(c.Fields(low.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!)));
+    }
+
+    [Fact]
+    public void A_header_plate_design_goes_to_the_ribbon_and_back()
+    {
+        var c = (HeaderPlateCase)new HeaderPlateType().TryCreate(Node20(), out _)!;
+        Assert.Empty(c.Warnings);
+        var d = c.Design(NationalAnnex.Netherlands);
+        var g = (HeaderPlateGeometry)d.Geometry;
+        Assert.Equal((g, d.Passes), ((HeaderPlateGeometry)c.Geometry(Values(g)), true));
+        Assert.Contains(d.Warnings, w => w.Contains($"{188.6 * (3.25 + g.Tp) / 1000:0.0} kNm"));   // twist of beam 18
+        // 188.6 kN on 2 lines of 92 mm: 1025 N/mm against 1006 for a = 4
+        Assert.Contains(d.Warnings, w => w.Contains("at least 5 mm"));
+        Assert.Single(c.Verify(g with { WeldThroat = 5 }, NationalAnnex.Netherlands).Warnings);
+        var bare = g with { NotchStiffenerOutstand = 0, NotchStiffenerThickness = 0, WebDoublerThickness = 0 };
+        Assert.Equal(bare, c.Geometry(Values(bare)));
+        Assert.False(c.Verify(bare, NationalAnnex.Netherlands).Passes);
+        foreach (var x in new[] { d, c.Verify(bare, NationalAnnex.Netherlands), c.Verify(bare with { NotchTop = 0, NotchBottom = 0, NotchLength = 0 }, NationalAnnex.Netherlands) })
+            Assert.All(x.Views().Append(x.View3D()).SelectMany(w => w.Primitives).OfType<SteelConnections.Core.Drawing.Polygon>(),
+                q => Assert.True(q.Light is >= 0 and <= 1 && q.Points.All(p => double.IsFinite(p.X) && double.IsFinite(p.Y))));
+
+        System.Collections.Generic.Dictionary<string, object> Values(HeaderPlateGeometry x) => c.Fields(x).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
     }
 
     [Fact]

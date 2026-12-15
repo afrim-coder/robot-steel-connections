@@ -41,8 +41,10 @@ public sealed class NodeReport
         if (joint != null)
             foreach (var type in ConnectionTypes.All)
                 if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else refused.Add((type.Name, why));
-        Cases = cases; _refused = refused;
-        if (cases.Count > 0) Choose(cases[0]);
+        // A type that works comes before one that does not.
+        Cases = cases.Count < 2 ? cases : cases.OrderByDescending(c => c.Design(Annex).Passes).ToList();
+        _refused = refused;
+        if (cases.Count > 0) Choose(Cases[0]);
     }
 
     public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
