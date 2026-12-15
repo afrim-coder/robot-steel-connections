@@ -40,7 +40,7 @@ public sealed class NodeForcesForm : Form
     private readonly ComboBox _scale = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 70 };
     private readonly CheckBox _showFem = new() { Text = "Show FEM", AutoSize = true, Checked = true };
     private readonly CheckBox _smooth = new() { Text = "Smooth colours", AutoSize = true, Checked = true };
-    private static readonly (string Name, double Size)[] Meshes = { ("Fine, 8 mm", 8), ("Normal, 12 mm", 12), ("Preview, 15 mm", 15) };
+    private static readonly (string Name, double Size)[] Meshes = { ("Normal, 12 mm", 12), ("Fine, 10 mm", 10), ("Extra fine, 8 mm", 8), ("Preview, 15 mm", 15) };
     private readonly ComboBox _mesh = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 125 };
     private NodeReport _report = NodeReport.Problem("");
     private CancellationTokenSource? _running;

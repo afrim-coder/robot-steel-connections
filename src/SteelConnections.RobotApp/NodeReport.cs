@@ -98,7 +98,7 @@ public sealed class NodeReport
 
     public string FemText() => Design is null ? ""
         : !CanRunFem ? $"There is no FEM for this connection yet. Only a cap plate on one column below the beam, square to it, has it."
-        : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
+        : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes about 2 minutes with the normal mesh and about 8 minutes with the extra fine one. Larger beams take longer."
         : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
           + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";
 

@@ -143,8 +143,8 @@ public sealed class CapPlateFemResult
 public static class CapPlateFem
 {
     /// <summary>Cut positions that fit in the bars: beam half length and column length below the plate, mm.</summary>
-    /// <param name="elementSize">Element size near the joint, mm (2.5× that further out). 8 mm gives smooth results on
-    /// HEA200 / SHS100 joints in about a minute; 15 mm is the quick preview.</param>
+    /// <param name="elementSize">Element size near the joint, mm (2.5× that further out). On an
+    /// HEA200 / SHS100 joint 12 mm takes about 2 minutes, 8 mm about 8, and 15 mm about 1.5.</param>
     public static CapPlateMesher.Options Size(CapPlateMembers m, CapPlateGeometry g, double shortestBeam, double columnLength,
         double elementSize = 8)
     {
@@ -165,7 +165,7 @@ public static class CapPlateFem
         var model = CapPlateMesher.Build(mem, g, size);
         var materials = new FemMaterials(g.PlateSteel, g.Tp, mem.BeamSteel, mem.Beam.Tf, mem.ColumnSteel, mem.Column.T);
         var strains = new StrainWatch(Path.Combine(workDir, "capplate.dat"));
-        var runner = new CalculixRunner(ccxPath, Math.Max(1, Math.Min(8, Environment.ProcessorCount / 2)));
+        var runner = new CalculixRunner(ccxPath, Math.Max(1, Math.Min(8, Environment.ProcessorCount / 2)), TimeSpan.FromMinutes(30));
         var output = runner.Run(CalculixDeck.Write(model, materials, loads.Case, friction), workDir, onStep: load =>
         {
             progress?.Invoke(load);
