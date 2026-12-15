@@ -29,16 +29,24 @@ public sealed record FinPlateGeometry(
     double E2Beam,            // bolt line to secondary beam end (horizontal)
     double E2Plate,           // bolt line to plate free edge (horizontal)
     double WeldThroat,
-    double NotchTop, double NotchBottom, double NotchLength) : IConnectionGeometry
+    double NotchTop, double NotchBottom, double NotchLength,
+    bool Extended = false,
+    double PrimaryOutstand = 0) : IConnectionGeometry
 {
+    // Extended fin plate (SCI P358 §5.4 type): plate welded to the primary web AND both primary flanges,
+    // projecting past the flange tips so the secondary needs no notches. Then Gap is measured from the
+    // primary flange tips and PrimaryOutstand = (b1 − tw1)/2 is added to the lever arm.
     public double Hp => (Rows - 1) * P1 + 2 * E1Plate;
-    public double Z => Gap + E2Beam;
-    public double PlateWidth => Gap + E2Beam + E2Plate;
+    public double Z => PrimaryOutstand + Gap + E2Beam;
+    public double Projection => Gap + E2Beam + E2Plate;     // beyond the primary flange tips (extended) or web (normal)
+    public double PlateWidth => PrimaryOutstand + Gap + E2Beam + E2Plate;
     public double PlateTopFromBeamTop => FirstBoltFromTop - E1Plate;
 
     public string Describe() =>
         $"Fin plate {Hp:0}×{PlateWidth:0}×{Tp:0} {PlateSteel}, {Rows} × {Bolt} {BoltGrade} (p1 = {P1:0}), z = {Z:0}, " +
-        $"weld a = {WeldThroat:0} both sides, notches {NotchTop:0} top / {NotchBottom:0} bottom × {NotchLength:0}";
+        (Extended
+            ? $"extended (welded to primary web and flanges, projects {Projection:0} mm past the flange tips), weld a = {WeldThroat:0} both sides, no notches"
+            : $"weld a = {WeldThroat:0} both sides, notches {NotchTop:0} top / {NotchBottom:0} bottom × {NotchLength:0}");
 }
 
 public sealed record FinPlateMembers(ISection Primary, SteelGrade PrimarySteel, ISection Secondary, SteelGrade SecondarySteel);
@@ -66,6 +74,16 @@ public static class FinPlateChecks
             yield return D("Detailing: bolt pitch p1", "EN 1993-1-8 Table 3.3", "p1 ≥ 2.2·d0", 2.2 * d0, g.P1);
         // Ductility (SCI P358): plate and web yield in bearing before the bolts shear
         yield return D("Detailing: ductility, plate thickness", "SCI P358 (ductility)", "tp ≤ 0.5·d (8.8 bolts)", g.Tp, 0.5 * g.Bolt.D);
+        if (g.Extended)
+        {
+            yield return D("Detailing: secondary clear of primary flange tips", "Fabrication",
+                "gap from primary flange tips ≥ 10 mm", 10, g.Gap);
+            yield return D("Detailing: plate clears secondary top root", "Fabrication",
+                "plate top ≥ tf + r of the secondary", sec.Tf + sec.R, g.PlateTopFromBeamTop);
+            yield return D("Detailing: plate clears secondary bottom root", "Fabrication",
+                "plate bottom ≤ h − tf − r of the secondary", g.PlateTopFromBeamTop + g.Hp, sec.H - sec.Tf - sec.R);
+            yield break;
+        }
         // Fit between the primary flanges (plate must clear root radii)
         double clearTop = pri.Tf + pri.R;
         yield return D("Detailing: plate clears primary top flange", "Fabrication",
@@ -138,20 +156,23 @@ public static class FinPlateChecks
         yield return new CheckResult("Fin plate, block tearing", "EN 1993-1-8 §3.10.2 (3.10)",
             "Veff,2,Rd = 0.5 · fu · Ant / γM2 + fy · Anv / (√3 · γM0)",
             $"Ant = {antBt:0} mm², Anv = {anvBt:0} mm²", v, veff, "N");
-        // Bending of the fin plate at the bolt line ... weld (SCI: if hp ≥ 2.73·z the plate is not critical in bending)
+        // Bending of the fin plate (SCI: if hp ≥ 2.73·z the plate is not critical in bending).
+        // Extended plates: critical section at the primary flange tips, lever = Gap + E2Beam.
+        double zBend = g.Extended ? g.Gap + g.E2Beam : g.Z;
         double welP = g.Tp * hp * hp / 6;
         double mRd = fyP * welP / na.GammaM0;
         yield return new CheckResult("Fin plate, bending", "EN 1993-1-1 §6.2.5 (SCI P358)",
-            hp >= 2.73 * g.Z ? "hp ≥ 2.73·z: bending not critical; V ≤ fy · Wel / (z · γM0) shown for information" : "V · z ≤ fy · Wel / γM0",
-            $"Wel = {g.Tp:0} · {hp:0}² / 6 = {welP / 1e3:0.0}e3 mm³, z = {g.Z:0} mm", v * g.Z, mRd, "N·mm");
+            hp >= 2.73 * zBend ? "hp ≥ 2.73·z: bending not critical; V · z ≤ fy · Wel / γM0 shown for information" : "V · z ≤ fy · Wel / γM0",
+            $"Wel = {g.Tp:0} · {hp:0}² / 6 = {welP / 1e3:0.0}e3 mm³, z = {zBend:0} mm{(g.Extended ? " (at the primary flange tips)" : "")}",
+            v * zBend, mRd, "N·mm");
         // Lateral torsional buckling of long fin plates (SCI P358: needed if z > tp/0.15)
-        if (g.Z > g.Tp / 0.15)
+        if (zBend > g.Tp / 0.15)
         {
-            double lambdaLT = 2.8 * Math.Sqrt(g.Z * hp / (1.5 * g.Tp * g.Tp)) / (86.8 * Math.Sqrt(235 / fyP));
+            double lambdaLT = 2.8 * Math.Sqrt(zBend * hp / (1.5 * g.Tp * g.Tp)) / (86.8 * Math.Sqrt(235 / fyP));
             double phi = 0.5 * (1 + 0.34 * (lambdaLT - 0.2) + lambdaLT * lambdaLT);
             double chi = Math.Min(1, 1 / (phi + Math.Sqrt(phi * phi - lambdaLT * lambdaLT)));
             yield return new CheckResult("Fin plate, lateral torsional buckling", "SCI P358 (long fin plate)",
-                "V · z ≤ χLT · fy · Wel / γM1", $"λ̄LT = {lambdaLT:0.###}, χLT = {chi:0.###}", v * g.Z, chi * fyP * welP / na.GammaM1, "N·mm");
+                "V · z ≤ χLT · fy · Wel / γM1", $"λ̄LT = {lambdaLT:0.###}, χLT = {chi:0.###}", v * zBend, chi * fyP * welP / na.GammaM1, "N·mm");
         }
 
         // ---- Secondary beam at the connection
@@ -182,16 +203,34 @@ public static class FinPlateChecks
 
         // ---- Welds, fin plate to primary web: two fillet welds length hp, V and moment V·z... (SCI: full strength preferred)
         var weld = new FilletWeld(g.PlateSteel, Math.Min(g.Tp, pri.Tw), na);
+        if (g.Extended)
+        {
+            double hWeb = pri.H - 2 * pri.Tf - 2 * pri.R;
+            double fWeb = Math.Sqrt(Math.Pow(v / (2 * hWeb), 2) + Math.Pow(nT / (2 * hWeb), 2));
+            yield return Rename(weld.Simplified(fWeb, g.WeldThroat), "Extended plate to primary web welds (V, N)");
+            double couple = v * g.Z / (pri.H - pri.Tf);
+            double lFlange = 2 * (g.PrimaryOutstand - pri.R);
+            yield return Rename(weld.Simplified(couple / Math.Max(lFlange, 1), g.WeldThroat), "Extended plate to primary flange welds (V·z couple)");
+            // The primary takes torsion V·z unless restrained (slab, beams on the other side): reported, not checked here.
+            yield return new CheckResult("Primary beam torsion from one-sided load (member check)", "EN 1993-1-1 §6.2.7",
+                "TEd = V · z — must be resisted by the primary or its restraints",
+                $"TEd = {v / 1e3:0.0} kN · {g.Z:0} mm", v * g.Z, double.PositiveInfinity, "N·mm");
+        }
+        else
+        {
         double fwV = v / (2 * hp);
         double fwM = 6 * v * g.Z / (2 * hp * hp);
         double fwN = nT / (2 * hp);
         double fw = Math.Sqrt(fwV * fwV + (fwM + fwN) * (fwM + fwN));
         yield return Rename(weld.Simplified(fw, g.WeldThroat), "Fin plate to primary web welds");
 
+        }
+
         // ---- Primary beam web: local shear at the fin plate (one side)
-        double localRd = hp * pri.Tw * fyPri / (Math.Sqrt(3) * na.GammaM0);
+        double hLocal = g.Extended ? pri.H - 2 * pri.Tf : hp;
+        double localRd = hLocal * pri.Tw * fyPri / (Math.Sqrt(3) * na.GammaM0);
         yield return new CheckResult("Primary web, local shear", "EN 1993-1-1 §6.2.6 (SCI P358)",
-            "V/2 ≤ hp · tw1 · fy / (√3 · γM0)", $"{hp:0} · {pri.Tw:0.#} · {fyPri:0} / (√3 · {na.GammaM0:0.00})", v / 2, localRd, "N");
+            "V/2 ≤ hp · tw1 · fy / (√3 · γM0)", $"{hLocal:0} · {pri.Tw:0.#} · {fyPri:0} / (√3 · {na.GammaM0:0.00})", v / 2, localRd, "N");
         // Punching shear of the primary web (SCI P358): tp ≤ tw1 · fu1 / (fyp · γM2/γM0)
         double tpMax = pri.Tw * mem.PrimarySteel.Fu(pri.Tw) / (fyP * na.GammaM2 / na.GammaM0);
         yield return new CheckResult("Primary web, punching", "SCI P358",
@@ -217,39 +256,61 @@ public static class FinPlateDesigner
     private static double Up5(double x) => Math.Ceiling(x / 5.0) * 5.0;
 
     /// <summary>
-    /// Proposes a fin plate assuming both beams have the same top level: notches sized to clear the primary flanges,
-    /// as many rows as fit (8.8 bolts M16–M24), plate thickness ≤ d/2, gap 10 mm, full-strength welds (a ≥ 0.5·tp, SCI).
+    /// Proposes a fin plate assuming both beams have the same top level. Tries a normal fin plate with notched
+    /// secondary first; if none passes, an extended fin plate (welded to the primary web and flanges, no notches).
+    /// Bolts 8.8 M16–M24, plate S235/S275/S355 with tp ≤ d/2 (ductility), welds a ≥ 0.5·tp.
     /// </summary>
     public static FinPlateDesign Design(FinPlateMembers mem, IReadOnlyList<FinPlateForces> combos, NationalAnnex na,
         SteelGrade? plateSteel = null, double gap = 10)
     {
-        plateSteel ??= SteelGrade.S355;
         var pri = mem.Primary; var sec = mem.Secondary;
-        double notchTop = Up5(pri.Tf + pri.R);
-        double notchBottom = sec.H > pri.H - pri.Tf - pri.R - 1 ? Up5(sec.H - (pri.H - pri.Tf - pri.R)) : 0;
-        double notchLen = Up5((pri.B - pri.Tw) / 2 - gap + 10);
+        var steels = plateSteel is null ? new[] { SteelGrade.S355, SteelGrade.S275, SteelGrade.S235 } : new[] { plateSteel };
+        string[] bolts = { "M16", "M20", "M24" };
         FinPlateDesign? best = null, fallback = null;
         double bestScore = double.MaxValue, fallbackU = double.MaxValue;
-        foreach (var name in new[] { "M16", "M20", "M24" })
+
+        void Consider(FinPlateGeometry g, double penalty)
         {
-            var b = BoltSize.Get(name);
-            double e1 = Up5(1.25 * b.D0), e2 = Up5(1.5 * b.D0), p1 = Math.Max(Up5(2.5 * b.D0), 50);
-            double top = Math.Max(notchTop, pri.Tf + pri.R) + e1;
-            double bottomLimit = Math.Min(sec.H - Math.Max(notchBottom, sec.Tf), pri.H - pri.Tf - pri.R) - e1;
-            int maxRows = Math.Max(1, (int)Math.Floor((bottomLimit - top) / p1) + 1);
-            foreach (var tp in new double[] { 8, 10, 12 }.Where(t => t <= 0.5 * b.D))
-            for (int rows = 2; rows <= maxRows; rows++)
+            var d = Verify(mem, g, combos, na);
+            double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
+            if (u < fallbackU) { fallbackU = u; fallback = d; }
+            if (!d.Passes) return;
+            double score = g.Hp * g.PlateWidth * g.Tp + g.Rows * 8_000 + Array.IndexOf(bolts, g.Bolt.Name) * 10_000 + penalty;
+            if (score < bestScore) { bestScore = score; best = d; }
+        }
+
+        foreach (bool extended in new[] { false, true })
+        {
+            if (extended && best is not null) break;   // prefer the simpler normal fin plate when it works
+            double notchTop = extended ? 0 : Up5(pri.Tf + pri.R);
+            double notchBottom = extended ? 0 : sec.H > pri.H - pri.Tf - pri.R - 1 ? Up5(sec.H - (pri.H - pri.Tf - pri.R)) : 0;
+            double notchLen = extended ? 0 : Up5((pri.B - pri.Tw) / 2 - gap + 10);
+            double outstand = extended ? (pri.B - pri.Tw) / 2 : 0;
+            foreach (var name in bolts)
             {
-                double a = Math.Max(4, Math.Ceiling(0.5 * tp));
-                var g = new FinPlateGeometry(tp, plateSteel, b, BoltGrade.G8_8, rows, p1, top, e1, gap, e2, e2, a,
-                    notchTop, notchBottom, notchLen);
-                var d = Verify(mem, g, combos, na);
-                double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
-                if (u < fallbackU) { fallbackU = u; fallback = d; }
-                if (!d.Passes) continue;
-                double score = g.Hp * g.PlateWidth * tp + rows * 8_000 + Array.IndexOf(new[] { "M16", "M20", "M24" }, name) * 10_000;
-                if (score < bestScore) { bestScore = score; best = d; }
-                break;
+                var b = BoltSize.Get(name);
+                double e1 = Up5(1.25 * b.D0), e2 = Up5(1.5 * b.D0), p1 = Math.Max(Up5(2.5 * b.D0), 50);
+                double top, bottomLimit;
+                if (extended)
+                {
+                    top = sec.Tf + sec.R + e1;
+                    bottomLimit = sec.H - sec.Tf - sec.R - e1;
+                }
+                else
+                {
+                    top = Math.Max(notchTop, pri.Tf + pri.R) + e1;
+                    bottomLimit = Math.Min(sec.H - Math.Max(notchBottom, sec.Tf), pri.H - pri.Tf - pri.R) - e1;
+                }
+                int maxRows = Math.Max(1, (int)Math.Floor((bottomLimit - top) / p1) + 1);
+                foreach (var steel in steels)
+                foreach (var tp in new double[] { 6, 8, 10, 12, 15 }.Where(t => t <= 0.5 * b.D))
+                for (int rows = 2; rows <= maxRows; rows++)
+                {
+                    double a = Math.Max(4, Math.Ceiling(0.5 * tp));
+                    var g = new FinPlateGeometry(tp, steel, b, BoltGrade.G8_8, rows, p1, top, e1, gap, e2, e2, a,
+                        notchTop, notchBottom, notchLen, extended, outstand);
+                    Consider(g, extended ? 50_000 : 0);
+                }
             }
         }
         return best ?? fallback!;
