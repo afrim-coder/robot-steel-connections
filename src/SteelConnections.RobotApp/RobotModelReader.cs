@@ -16,25 +16,51 @@ public sealed class RobotModelReader
 
     private IRobotStructure Structure => _robot.Project.Structure;
 
-    public sealed record ConnectedBar(int BarNumber, string Section, string Material, bool NodeIsStart);
+    /// <param name="NodeIsStart">The part of the bar at this node goes from here towards the bar's end.</param>
+    /// <param name="At">Place of the node along the bar, 0 to 1.</param>
+    public sealed record ConnectedBar(int BarNumber, string Section, string Material, bool NodeIsStart, double At)
+    {
+        public bool Passes => At > 0 && At < 1;
+    }
 
+    /// <summary>Bars that end at the node, and both parts of every bar that runs past it.</summary>
     public IReadOnlyList<ConnectedBar> BarsAtNode(int node)
     {
+        var here = Place(node);
         var list = new List<ConnectedBar>();
         var bars = Structure.Bars.GetAll();
         for (int i = 1; i <= bars.Count; i++)
         {
             var bar = (IRobotBar)bars.Get(i);
-            if (bar.StartNode != node && bar.EndNode != node) continue;
+            double? at = bar.StartNode == node ? 0 : bar.EndNode == node ? 1 : PlaceOnBar(here, Place(bar.StartNode), Place(bar.EndNode));
+            if (at is null) continue;
             // HasLabel is a COM VARIANT_BOOL passed as int: any non-zero value (normally -1) means true.
             string section = bar.HasLabel(IRobotLabelType.I_LT_BAR_SECTION) != 0
                 ? bar.GetLabelName(IRobotLabelType.I_LT_BAR_SECTION) : "";
             string material = bar.HasLabel(IRobotLabelType.I_LT_MATERIAL) != 0
                 ? bar.GetLabelName(IRobotLabelType.I_LT_MATERIAL) : "";
-            list.Add(new ConnectedBar(bar.Number, section, material, bar.StartNode == node));
+            if (at < 1) list.Add(new ConnectedBar(bar.Number, section, material, true, at.Value));
+            if (at > 0) list.Add(new ConnectedBar(bar.Number, section, material, false, at.Value));
         }
         return list;
     }
+
+    private Vec3 Place(int node)
+    {
+        var n = (IRobotNode)Structure.Nodes.Get(node);
+        return new Vec3(n.X, n.Y, n.Z);
+    }
+
+    /// <summary>Where point p lies between a and b (0 to 1), or null if it is more than 1 mm off the line. Metres.</summary>
+    private static double? PlaceOnBar(Vec3 p, Vec3 a, Vec3 b)
+    {
+        Vec3 along = b - a, to = p - a;
+        double length = along.Length, d = to.Dot(along) / length;
+        return d > 1e-3 && d < length - 1e-3 && to.Cross(along).Length / length < 1e-3 ? d / length : null;
+    }
+
+    /// <summary>Just beside the node on this part: forces jump where another bar is connected.</summary>
+    private static double Beside(double at, bool nodeIsStart) => at > 0 && at < 1 ? at + (nodeIsStart ? 1e-5 : -1e-5) : at;
 
     /// <summary>
     /// Combinations to check. Manual combinations (I_CT_COMBINATION) for now.
@@ -60,7 +86,7 @@ public sealed class RobotModelReader
     /// <summary>End forces of a bar at the connected end. Robot API returns N and N·m.</summary>
     public IEnumerable<ForceSet> EndForces(ConnectedBar bar)
     {
-        double pos = bar.NodeIsStart ? 0.0 : 1.0;
+        double pos = Beside(bar.At, bar.NodeIsStart);
         var forces = Structure.Results.Bars.Forces;
         foreach (var (num, name) in UlsCombinations())
         {
@@ -100,7 +126,7 @@ public sealed class RobotModelReader
         {
             var forces = EndForces(b).ToList();
             foreach (var f in forces)
-                rows.Add(new NodeReport.Row(b.BarNumber, b.NodeIsStart ? "start" : "end", b.Section, b.Material, f));
+                rows.Add(new NodeReport.Row(b.BarNumber, b.Passes ? b.NodeIsStart ? "passes, after" : "passes, before" : b.NodeIsStart ? "start" : "end", b.Section, b.Material, f));
             members.Add(Member(node, b, forces));
         }
         var joint = BeamOverColumn.TryCreate(members, out string reason);
@@ -109,12 +135,13 @@ public sealed class RobotModelReader
         return new NodeReport(node, rows, warnings, joint, reason, input)
         {
             ReadCuts = joint is null ? null : (name, beam, column) => FemLoads(joint, name, beam, column),
-            BarLengths = joint is null ? (0, 0) : (Math.Min(Length(joint.BeamA.Bar), Length(joint.BeamB.Bar)), Length(joint.Column.Bar)),
+            BarLengths = joint is null ? (0, 0) : (Math.Min(Length(joint.BeamA), Length(joint.BeamB)), Length(joint.Column)),
             ProjectName = _robot.Project.Name, ModelFile = _robot.Project.FileName, RobotVersion = _robot.ProgramVersion,
         };
     }
 
-    private double Length(int bar) => ((IRobotBar)Structure.Bars.Get(bar)).Length * 1e3;
+    /// <summary>Length of this part of the bar, mm.</summary>
+    private double Length(JointMember m) => ((IRobotBar)Structure.Bars.Get(m.Bar)).Length * 1e3 * (m.NodeIsStart ? 1 - m.At : m.At);
 
     /// <summary>Loads on the FEM model: bar forces at the node and at the cuts. Distances in mm.</summary>
     private CapPlateFemLoads FemLoads(BeamOverColumn joint, string caseName, double beam, double column)
@@ -139,7 +166,7 @@ public sealed class RobotModelReader
         var (x, y, z) = Near(m00, m01, m02) ? (new Vec3(m00, m01, m02), new Vec3(m10, m11, m12), new Vec3(m20, m21, m22))
             : Near(m00, m10, m20) ? (new Vec3(m00, m10, m20), new Vec3(m01, m11, m21), new Vec3(m02, m12, m22))
             : throw new InvalidOperationException($"The local axes of bar {m.Bar} could not be read.");
-        return new BarCut(m.NodeIsStart, x, y, z, At(m.NodeIsStart ? 0 : 1), At(m.NodeIsStart ? part : 1 - part));
+        return new BarCut(m.NodeIsStart, x, y, z, At(Beside(m.At, m.NodeIsStart)), At(m.NodeIsStart ? m.At + part : m.At - part));
     }
 
     private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)
@@ -152,7 +179,7 @@ public sealed class RobotModelReader
         dx /= len; dy /= len; dz /= len;
         int toEnd = b.NodeIsStart ? 1 : -1;
         var (zx, zy) = LocalZ(bar, dx * toEnd, dy * toEnd, dz * toEnd);
-        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy);
+        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy, b.At);
     }
 
     /// <summary>
