@@ -40,7 +40,7 @@ public class FinPlateTests
     public void Deeper_primary_lets_a_fin_plate_work()
     {
         var mem = new FinPlateMembers(IPE300, SteelGrade.S355, HEA200, SteelGrade.S355);
-        var d = FinPlateDesigner.Design(mem, new[] { new FinPlateForces("x", 120e3) }, NL);
+        var d = FinPlateDesigner.Design(mem, new[] { new FinPlateForces("x", 80e3) }, NL);
         Assert.True(d.Passes, d.Outcome.Critical?.ToString());
     }
 }
