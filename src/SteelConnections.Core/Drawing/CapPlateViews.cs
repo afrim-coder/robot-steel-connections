@@ -37,12 +37,32 @@ public static class CapPlateViews
         return new[] { side.Build("Side view, along the beam"), section.Build("Section across the beam"), Plan(below, "Plan of the plate below the beam"), Plan(above, "Plan of the plate on top of the beam") };
     }
 
-    private static double Half(CapPlateDesign d) => Math.Max(d.Geometry.Lp, d.Members.Column.H) / 2 + 60;
+    internal static double Half(CapPlateDesign d) => Along(d.Geometry.Lp, d.Geometry.Bp, d.Geometry) / 2 + 60;
+
+    /// <summary>Width, seen square to the beam, of a rectangle that is square to the column. For the width across the beam swap the sizes.</summary>
+    internal static double Along(double length, double width, CapPlateGeometry g)
+    {
+        double a = Math.Abs(g.SkewDeg) * Math.PI / 180;
+        return length * Math.Cos(a) + width * Math.Sin(a);
+    }
+    /// <summary>Where the nearest corner of that rectangle is. Side view: seen from −y. Section: seen from +x.</summary>
+    private static double CornerAt(double length, double width, CapPlateGeometry g, bool section)
+    {
+        double a = -g.SkewDeg * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+        var corners = from i in new[] { -1, 1 } from j in new[] { -1, 1 } let x = i * length / 2 let y = j * width / 2 select new Pt(x * cos - y * sin, x * sin + y * cos);
+        return section ? corners.OrderByDescending(c => c.X).First().Y : corners.OrderBy(c => c.Y).First().X;
+    }
 
     public static View Plan(CapPlateDesign d, string title = "Plan of cap plate (beam above shown as lines)")
     {
-        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         var v = new ViewBuilder();
+        PlanOn(v, d);
+        return v.Build(title);
+    }
+
+    internal static void PlanOn(ViewBuilder v, CapPlateDesign d)
+    {
+        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         double lx = g.Lp / 2, ly = g.Bp / 2, ext = lx + 25, t = v.Text, from = -(g.BeamEndDistance ?? ext);
 
         v.Rect(-lx, -ly, lx, ly, Tone.Plate, Ink(bad, CapPlatePart.Plate));
@@ -52,6 +72,7 @@ public static class CapPlateViews
         v.Rect(-c.H / 2, -c.B / 2, c.H / 2, c.B / 2, Tone.Column, Stroke.Hidden);
         v.Rect(-c.H / 2 + c.T, -c.B / 2 + c.T, c.H / 2 - c.T, c.B / 2 - c.T, Tone.Plate, Stroke.Hidden);
         // Beam above: flange edges, web, stiffeners.
+        v.Turn = g.SkewDeg;
         foreach (int s in new[] { -1, 1 })
         {
             v.Line(from, s * b.B / 2, ext, s * b.B / 2, Ink(bad, CapPlatePart.Beam));
@@ -68,21 +89,30 @@ public static class CapPlateViews
             v.Line(x, y - g.Bolt.D0, x, y + g.Bolt.D0, Stroke.Centre);
         }
 
+        v.Turn = 0;
+        bool skewed = g.SkewDeg != 0;
+        double turn = g.SkewDeg * Math.PI / 180, px = g.PAcross / 2, gy = g.GAcross / 2;   // bolts measured square to the plate
         double low = -Math.Max(ly, b.B / 2), left = Math.Min(-ext, from);
-        v.DimH(-lx, -g.P / 2, low - 2 * t, low, $"{g.E1:0.#}");
-        v.DimH(-g.P / 2, g.P / 2, low - 2 * t, low, $"p = {g.P:0.#}");
-        v.DimH(g.P / 2, lx, low - 2 * t, low, $"{g.E1:0.#}");
+        if (skewed) { low = Math.Min(low, -b.B / 2 * Math.Cos(turn) - ext * Math.Sin(Math.Abs(turn))); left -= b.B / 2 * Math.Sin(Math.Abs(turn)); }
+        v.DimH(-lx, -px, low - 2 * t, low, $"{g.E1:0.#}");
+        v.DimH(-px, px, low - 2 * t, low, skewed ? $"{g.PAcross:0.#}" : $"p = {g.P:0.#}");
+        v.DimH(px, lx, low - 2 * t, low, $"{g.E1:0.#}");
         v.DimH(-lx, lx, low - 4.5 * t, low - 2 * t, $"{g.Lp:0.#}");
-        v.DimV(-ly, -g.G / 2, left - 1.5 * t, left, $"{g.E2Plate:0.#}");
-        v.DimV(-g.G / 2, g.G / 2, left - 1.5 * t, left, $"g = {g.G:0.#}");
-        v.DimV(g.G / 2, ly, left - 1.5 * t, left, $"{g.E2Plate:0.#}");
+        v.DimV(-ly, -gy, left - 1.5 * t, left, $"{g.E2Plate:0.#}");
+        v.DimV(-gy, gy, left - 1.5 * t, left, skewed ? $"{g.GAcross:0.#}" : $"g = {g.G:0.#}");
+        v.DimV(gy, ly, left - 1.5 * t, left, $"{g.E2Plate:0.#}");
         v.DimV(-ly, ly, left - 4 * t, left - 1.5 * t, $"{g.Bp:0.#}");
 
-        double tx = ext + 1.5 * t;
-        v.Leader(g.P / 2, g.G / 2, tx, g.G / 2, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
+        double tx = ext + 1.5 * t + (skewed ? b.B / 2 * Math.Sin(Math.Abs(turn)) : 0);
+        double bx = g.P / 2 * Math.Cos(turn) - g.G / 2 * Math.Sin(turn), by = g.P / 2 * Math.Sin(turn) + g.G / 2 * Math.Cos(turn);
+        if (skewed)
+        {
+            v.Leader(ext * Math.Cos(turn) - b.B / 2 * Math.Sin(turn), ext * Math.Sin(turn) + b.B / 2 * Math.Cos(turn), tx, by + 2 * t, $"beam at {Math.Abs(g.SkewDeg):0.#}° to the column");
+            v.Leader(bx, by, tx, by - 1.5 * t, $"p = {g.P:0.#} along, g = {g.G:0.#} across the beam");
+        }
+        v.Leader(bx, by, tx, by, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
         v.Leader(c.H / 2 + leg / 2, c.B / 4, tx, c.B / 4, $"a = {g.ColumnWeldThroat:0.#} all round", bad.HasFlag(CapPlatePart.ColumnWeld));
         v.Leader(lx - 4, -g.G / 2 + 2 * t, tx, -g.G / 2 + 2 * t, $"t = {g.Tp:0.#} {g.PlateSteel}", bad.HasFlag(CapPlatePart.Plate));
-        return v.Build(title);
     }
 
     public static View Elevation(CapPlateDesign d, bool above = false)
@@ -102,7 +132,7 @@ public static class CapPlateViews
     }
 
     /// <param name="onTop">Height of what stands on the beam: the dimension of the beam end goes above it.</param>
-    private static void BeamSide(ViewBuilder v, CapPlateDesign d, double half, CapPlatePart bad, double onTop)
+    internal static void BeamSide(ViewBuilder v, CapPlateDesign d, double half, CapPlatePart bad, double onTop)
     {
         var (g, b) = (d.Geometry, d.Members.Beam);
         double t = v.Text, from = -(g.BeamEndDistance ?? half);
@@ -114,7 +144,7 @@ public static class CapPlateViews
             v.Rect(-st.Ts / 2, b.Tf, st.Ts / 2, b.H - b.Tf, StiffTone(bad), Ink(bad, CapPlatePart.Stiffeners));
             v.Leader(st.Ts / 2, b.H / 2, half + 1.5 * t, b.H / 2, $"2 × {st.Bs:0.#}×{st.Ts:0.#}, a = {g.StiffenerWeldThroat:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
         }
-        double left = Math.Min(from, -g.Lp / 2);
+        double left = Math.Min(from, -Along(g.Lp, g.Bp, g) / 2);
         v.DimV(0, b.H, left - 1.5 * t, left, $"{b.Name}");
         if (!g.IsBeamEnd) return;
         v.DimH(from, 0, b.H + onTop + (onTop > 0 ? 4 : 1.5) * t, b.H + onTop, $"{-from:0.#}");
@@ -122,26 +152,34 @@ public static class CapPlateViews
     }
 
     /// <summary>Column below the beam with its plate, weld and bolts.</summary>
-    private static void ColumnSide(ViewBuilder v, CapPlateDesign d, double half)
+    internal static void ColumnSide(ViewBuilder v, CapPlateDesign d, double half)
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         double leg = g.ColumnWeldThroat * Math.Sqrt(2), t = v.Text, tx = half + 1.5 * t;
-        v.Rect(-c.H / 2, -g.Tp - ColumnShown, c.H / 2, -g.Tp, Tone.Column);
-        v.Rect(-g.Lp / 2, -g.Tp, g.Lp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
-        Welds(v, c.H, g.Tp, leg, bad);
+        bool skewed = g.SkewDeg != 0;
+        double ch = Along(c.H, c.B, g), lp = Along(g.Lp, g.Bp, g);
+        v.Rect(-ch / 2, -g.Tp - ColumnShown, ch / 2, -g.Tp, Tone.Column);
+        v.Rect(-lp / 2, -g.Tp, lp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
+        if (skewed)
+        {
+            double x = CornerAt(c.H, c.B, g, false), px = CornerAt(g.Lp, g.Bp, g, false);
+            v.Line(x, -g.Tp - ColumnShown, x, -g.Tp, Stroke.Solid); v.Line(px, -g.Tp, px, 0, Stroke.Solid);
+        }
+        Welds(v, ch, g.Tp, leg, bad);
         foreach (int s in new[] { -1, 1 }) Bolt(v, s * g.P / 2, g, b.Tf, bad);
 
-        v.DimH(-c.H / 2, c.H / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"{c.H:0.#}");
+        if (!skewed) v.DimH(-c.H / 2, c.H / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"{c.H:0.#}");
+        else v.DimH(-g.P / 2, g.P / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"p = {g.P:0.#}");
         v.Leader(g.P / 2, b.Tf + g.Bolt.D * 0.4, tx, b.H * 0.25, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
-        v.Leader(g.Lp / 2, -g.Tp / 2, tx, -g.Tp / 2 - t, $"{g.Lp:0.#}×{g.Bp:0.#}×{g.Tp:0.#}", bad.HasFlag(CapPlatePart.Plate));
-        v.Leader(c.H / 2 + leg / 2, -g.Tp - leg / 2, tx, -g.Tp - 2.8 * t, $"a = {g.ColumnWeldThroat:0.#}", bad.HasFlag(CapPlatePart.ColumnWeld));
-        v.Leader(c.H / 2 - c.T / 2, -g.Tp - ColumnShown * 0.75, tx, -g.Tp - ColumnShown * 0.75, c.Name);
+        v.Leader(lp / 2, -g.Tp / 2, tx, -g.Tp / 2 - t, $"{g.Lp:0.#}×{g.Bp:0.#}×{g.Tp:0.#}", bad.HasFlag(CapPlatePart.Plate));
+        v.Leader(ch / 2 + leg / 2, -g.Tp - leg / 2, tx, -g.Tp - 2.8 * t, $"a = {g.ColumnWeldThroat:0.#}", bad.HasFlag(CapPlatePart.ColumnWeld));
+        v.Leader(ch / 2 - c.T / 2, -g.Tp - ColumnShown * 0.75, tx, -g.Tp - ColumnShown * 0.75, c.Name + (skewed ? $", at {Math.Abs(g.SkewDeg):0.#}°" : ""));
     }
 
     private static void BeamSection(ViewBuilder v, CapPlateDesign d, CapPlatePart bad)
     {
         var (g, b) = (d.Geometry, d.Members.Beam);
-        double side = Math.Max(g.Bp, b.B) / 2, t = v.Text;
+        double side = Math.Max(Along(g.Bp, g.Lp, g), b.B) / 2, t = v.Text;
         if (g.Stiffeners is { } st)
             foreach (int s in new[] { -1, 1 })
             {
@@ -154,21 +192,28 @@ public static class CapPlateViews
             v.Leader(b.Tw / 2 + s2.Bs * 0.8, b.H * 0.6, side + 1.5 * t, b.H * 0.6, $"{s2.Bs:0.#}×{s2.Ts:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
     }
 
-    private static void ColumnSection(ViewBuilder v, CapPlateDesign d)
+    internal static void ColumnSection(ViewBuilder v, CapPlateDesign d, bool dimensions = true)
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
-        double leg = g.ColumnWeldThroat * Math.Sqrt(2), side = Math.Max(g.Bp, b.B) / 2, t = v.Text;
+        double leg = g.ColumnWeldThroat * Math.Sqrt(2), cb = Along(c.B, c.H, g), bp = Along(g.Bp, g.Lp, g), side = Math.Max(bp, b.B) / 2, t = v.Text;
         // Column cut through its middle: two walls.
-        v.Rect(-c.B / 2, -g.Tp - ColumnShown, c.B / 2, -g.Tp, Tone.None);
-        foreach (int s in new[] { -1, 1 }) v.Rect(s * c.B / 2, -g.Tp - ColumnShown, s * (c.B / 2 - c.T), -g.Tp, Tone.Column);
-        v.Rect(-g.Bp / 2, -g.Tp, g.Bp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
-        Welds(v, c.B, g.Tp, leg, bad);
+        bool skewed = g.SkewDeg != 0;   // then seen from outside, a cut would not be square
+        v.Rect(-cb / 2, -g.Tp - ColumnShown, cb / 2, -g.Tp, skewed ? Tone.Column : Tone.None);
+        if (!skewed) foreach (int s in new[] { -1, 1 }) v.Rect(s * c.B / 2, -g.Tp - ColumnShown, s * (c.B / 2 - c.T), -g.Tp, Tone.Column);
+        v.Rect(-bp / 2, -g.Tp, bp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
+        if (skewed)
+        {
+            double y = CornerAt(c.H, c.B, g, true), py = CornerAt(g.Lp, g.Bp, g, true);
+            v.Line(y, -g.Tp - ColumnShown, y, -g.Tp, Stroke.Solid); v.Line(py, -g.Tp, py, 0, Stroke.Solid);
+        }
+        Welds(v, cb, g.Tp, leg, bad);
         foreach (int s in new[] { -1, 1 }) Bolt(v, s * g.G / 2, g, b.Tf, bad);
 
+        if (!dimensions) return;
         double under = -g.Tp - ColumnShown;
         v.DimH(-g.G / 2, g.G / 2, under - 4 * t, under, $"g = {g.G:0.#}");
-        v.DimH(-c.B / 2, c.B / 2, under - 1.5 * t, under, $"{c.B:0.#}");
-        v.Leader(c.B / 2 - c.T / 2, -g.Tp - ColumnShown * 0.6, side + 1.5 * t, -g.Tp - ColumnShown * 0.6, $"t = {c.T:0.#}");
+        if (!skewed) v.DimH(-c.B / 2, c.B / 2, under - 1.5 * t, under, $"{c.B:0.#}");
+        v.Leader(cb / 2 - c.T / 2, -g.Tp - ColumnShown * 0.6, side + 1.5 * t, -g.Tp - ColumnShown * 0.6, $"t = {c.T:0.#}");
         v.DimV(-g.Tp, 0, -side - 4 * t, -side, $"{g.Tp:0.#}");
     }
 

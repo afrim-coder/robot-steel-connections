@@ -36,10 +36,20 @@ public sealed class ViewBuilder
     /// <summary>Turns what is added next upside down: y becomes this height minus y. Text stays readable.</summary>
     public double? Mirror { get; set; }
 
+    /// <summary>Turns what is added next about the origin, degrees counterclockwise. Text stays level.</summary>
+    public double Turn { get; set; }
+    /// <summary>Moves what is added next.</summary>
+    public (double X, double Y) Shift { get; set; }
+
     private Primitive Turned(Primitive p)
     {
-        Pt M(Pt q) => new(q.X, Mirror!.Value - q.Y);
-        return Mirror is null ? p : p switch
+        double a = Turn * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+        Pt M(Pt q)
+        {
+            if (Turn != 0) q = new(q.X * cos - q.Y * sin, q.X * sin + q.Y * cos);
+            return new(q.X + Shift.X, (Mirror is { } h ? h - q.Y : q.Y) + Shift.Y);
+        }
+        return Mirror is null && Turn == 0 && Shift == (0, 0) ? p : p switch
         {
             Polygon g => g with { Points = g.Points.Select(M).ToList() },
             Line l => new Line(M(l.A), M(l.B), l.Stroke),

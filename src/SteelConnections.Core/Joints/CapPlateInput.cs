@@ -15,9 +15,11 @@ namespace SteelConnections.Core.Joints;
 ///   local z along the beam:  Vx = Vz, MAboutY = My;  Vy = Vy, MAboutX = Mz;  column depth H lies along the beam
 ///   local y along the beam:  Vx = Vy, MAboutY = Mz;  Vy = Vz, MAboutX = My;  column width B lies along the beam
 /// The checks use absolute values of shears and moments, so the direction (sign) does not matter.
-/// A column at any other angle to the beam is refused.
+/// At any other angle the forces are turned into these axes. Robot's My and Mz are then the parts of one moment vector about
+/// the local axes y and z = x × y (checked against the model: at node 30 they give exactly the beam's end forces).
 /// </summary>
-public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPlateForces> Forces)
+/// <param name="SkewDeg">Angle from the nearest column axis to the beam, degrees, counterclockwise seen from above. 0 for a square joint.</param>
+public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPlateForces> Forces, double SkewDeg = 0)
 {
     public static CapPlateInput? TryCreate(BeamOverColumn joint, out string reason)
     {
@@ -28,13 +30,16 @@ public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPla
         if (joint.Forces.Count == 0) return Fail("there are no ULS combinations", out reason);
 
         double alongZ = Math.Abs(c.Zx * b.Dx + c.Zy * b.Dy);   // |cos| of the angle between local z and the beam
-        bool zAlongBeam = alongZ > 0.9999;
-        if (!zAlongBeam && alongZ > 0.01)
-        {
-            double angle = Math.Acos(Math.Min(1, alongZ)) * 180 / Math.PI;
-            return Fail($"the column is turned at an angle to the beam ({Math.Min(angle, 90 - angle):0.#}°). Only square joints are supported", out reason);
-        }
         if (c.Zx * c.Zx + c.Zy * c.Zy < 0.99) return Fail("the column's local axes could not be read", out reason);
+        bool zAlongBeam = alongZ > Math.Sqrt(0.5), square = alongZ is > 0.9999 or < 0.01;
+        // Local y = z × x, with x from the start to the end of the bar
+        double up = (c.NodeIsStart ? 1 : -1) * Math.Sign(c.Dz), yx = c.Zy * up, yy = -c.Zx * up;
+        double skew = 0;
+        if (!square)
+        {
+            var (ax, ay) = zAlongBeam ? (c.Zx, c.Zy) : (yx, yy);
+            skew = Math.Round(Math.Atan((ax * b.Dy - ay * b.Dx) / (ax * b.Dx + ay * b.Dy)) * 180 / Math.PI, 2);
+        }
 
         SteelGrade beamSteel, columnSteel;
         try { beamSteel = SteelGrade.Parse(b.Material); columnSteel = SteelGrade.Parse(c.Material); }
@@ -45,10 +50,18 @@ public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPla
             new ISection(s.Name, s.H, s.B, s.Tw, s.Tf, s.R), beamSteel,
             new RhsSection(c.Section.Name, zAlongBeam ? c.Section.H : c.Section.B, zAlongBeam ? c.Section.B : c.Section.H, c.Section.Tw), columnSteel);
 
-        var forces = joint.Forces.Select(f => zAlongBeam
+        CapPlateForces Turned(BeamOverColumnForces f)
+        {
+            // Parts along the beam (Dx, Dy) and across it (−Dy, Dx); bending along the beam turns about the axis across it
+            double zAlong = c.Zx * b.Dx + c.Zy * b.Dy, yAlong = yx * b.Dx + yy * b.Dy, zAcross = c.Zy * b.Dx - c.Zx * b.Dy, yAcross = yy * b.Dx - yx * b.Dy;
+            return new(f.CaseName, -f.ColumnCompression, f.ColumnVz * zAlong + f.ColumnVy * yAlong, f.ColumnVz * zAcross + f.ColumnVy * yAcross,
+                f.ColumnMy * yAcross + f.ColumnMz * zAcross, f.ColumnMy * yAlong + f.ColumnMz * zAlong, f.BeamMyMax, VBeam: f.BeamVzMax, NOpposite: -f.OppositeCompression);
+        }
+
+        var forces = joint.Forces.Select(f => !square ? Turned(f) : zAlongBeam
             ? new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVz, f.ColumnVy, f.ColumnMy, f.ColumnMz, f.BeamMyMax, VBeam: f.BeamVzMax, NOpposite: -f.OppositeCompression)
             : new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVy, f.ColumnVz, f.ColumnMz, f.ColumnMy, f.BeamMyMax, VBeam: f.BeamVzMax, NOpposite: -f.OppositeCompression)).ToList();
-        return new CapPlateInput(members, forces);
+        return new CapPlateInput(members, forces, skew);
     }
 
     private static CapPlateInput? Fail(string why, out string reason) { reason = why; return null; }

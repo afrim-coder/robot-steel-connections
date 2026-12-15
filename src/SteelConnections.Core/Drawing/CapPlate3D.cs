@@ -29,9 +29,9 @@ public static class CapPlate3D
         return s.Build();
     }
 
-    private static double Half(CapPlateDesign d) => Math.Max(d.Geometry.Lp, d.Members.Column.H) / 2 + 90;
+    private static double Half(CapPlateDesign d) => CapPlateViews.Along(d.Geometry.Lp, d.Geometry.Bp, d.Geometry) / 2 + 90;
 
-    private static void Beam(Scene3D s, CapPlateDesign d, double half, CapPlatePart bad)
+    internal static void Beam(Scene3D s, CapPlateDesign d, double half, CapPlatePart bad)
     {
         var (g, b) = (d.Geometry, d.Members.Beam);
         double from = -(g.BeamEndDistance ?? half);
@@ -53,14 +53,17 @@ public static class CapPlate3D
     }
 
     /// <summary>Column below the beam with its plate, weld and bolts.</summary>
-    private static void Column(Scene3D s, CapPlateDesign d)
+    internal static void Column(Scene3D s, CapPlateDesign d)
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         Tone T(CapPlatePart p, Tone normal) => bad.HasFlag(p) ? Tone.Fail : normal;
         double leg = g.ColumnWeldThroat * Math.Sqrt(2);
+        var frame = s.Frame;
+        s.Frame = (frame.Turn - g.SkewDeg, frame.X, frame.Y, frame.Z);   // plate and column are square to each other, the bolts follow the beam
         s.Box(-g.Lp / 2, g.Lp / 2, -g.Bp / 2, g.Bp / 2, -g.Tp, 0, T(CapPlatePart.Plate, Tone.Plate));
         s.Box(-c.H / 2 - leg, c.H / 2 + leg, -c.B / 2 - leg, c.B / 2 + leg, -g.Tp - leg, -g.Tp, T(CapPlatePart.ColumnWeld, Tone.Weld));
         s.Box(-c.H / 2, c.H / 2, -c.B / 2, c.B / 2, -g.Tp - 180, -g.Tp - leg, Tone.Column);
+        s.Frame = frame;
         var boltTone = T(CapPlatePart.Bolts, Tone.Bolt);
         foreach (var (x, y) in CapPlateViews.Bolts(g))
         {

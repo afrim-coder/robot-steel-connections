@@ -83,10 +83,10 @@ public static class CapPlateDesigner
             double e = Up5(1.5 * b.D0);
             double gauge = beam.B - 2 * e;
             double clear = col.H + 2 * a * Math.Sqrt(2) + b.Dm;
-            double c = Math.Cos(Math.Abs(skewDeg) * Math.PI / 180), s = Math.Sin(Math.Abs(skewDeg) * Math.PI / 180);
-            double pitch = Up5((clear + gauge * s) / c);                // nearest bolt clears the column weld
-            double lp = Up5(pitch * c + gauge * s + 2 * e);             // plate square to the column
-            double bp = Math.Max(beam.B, Up5(pitch * s + gauge * c + 2 * e));
+            double cos = Math.Cos(Math.Abs(skewDeg) * Math.PI / 180), sin = Math.Sin(Math.Abs(skewDeg) * Math.PI / 180);
+            double pitch = Up5((clear + gauge * sin) / cos);                // nearest bolt clears the column weld
+            double lp = Up5(pitch * cos + gauge * sin + 2 * e);             // plate square to the column
+            double bp = Math.Max(beam.B, Up5(pitch * sin + gauge * cos + 2 * e));
             var geom = new CapPlateGeometry(tp, lp, bp, plateSteel, b, BoltGrade.G8_8,
                 pitch, gauge, a, stiff, aSt, contactBearing, beamEndDistance, skewDeg);
             var d = Verify(mem, geom, combinations, na);

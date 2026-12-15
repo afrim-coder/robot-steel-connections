@@ -61,5 +61,9 @@ public sealed class BeamIntoBeam
         return new BeamIntoBeam(p[0], s, forces, warnings);
     }
 
+    /// <summary>A beam that ends against another one at that beam's end, over a column. The caller has checked the geometry.</summary>
+    internal static BeamIntoBeam AtCorner(JointMember primary, JointMember secondary) =>
+        new(primary, secondary, secondary.Forces.Select(f => new BeamIntoBeamForces(f.CaseName, f.Vz, f.N, f.Vy, f.My)).ToList(), Array.Empty<string>());
+
     private static BeamIntoBeam? Fail(string why, out string reason) { reason = why; return null; }
 }

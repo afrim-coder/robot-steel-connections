@@ -57,7 +57,8 @@ public sealed class BeamOverColumn
     public BeamOverColumn FromOpposite() => new(Opposite!, Column, BeamA, BeamB, ForcesOn(Opposite!, Column, BeamA, BeamB), Warnings);
 
     /// <summary>With a column below and one above, Column is the lower one. Returns the joint, or null with the reason why this node is something else.</summary>
-    public static BeamOverColumn? TryCreate(IReadOnlyList<JointMember> members, out string reason)
+    /// <param name="framing">A beam that ends against this one at the column. Its shear also goes into the column.</param>
+    public static BeamOverColumn? TryCreate(IReadOnlyList<JointMember> members, out string reason, JointMember? framing = null)
     {
         reason = "";
         var columns = members.Where(m => IsVertical(m)).ToList();
@@ -87,7 +88,8 @@ public sealed class BeamOverColumn
             if (other != null && up is null) return Fail($"the upper column has no forces for {c.CaseName}", out reason);
 
             // Statics: the columns must carry what the beam puts on the node.
-            double fromBeam = Upward(a, fa) + (b is null ? 0 : Upward(b, fb!));
+            double fromBeam = Upward(a, fa) + (b is null ? 0 : Upward(b, fb!))
+                + (framing?.Forces.FirstOrDefault(f => f.CaseName == c.CaseName) is { } extra ? Upward(framing, extra) : 0);
             double carried = Math.Sign(-col.Dz) * -c.N + (up?.N ?? 0);   // a column below pushes up, one above pushes down
             if (Math.Abs(fromBeam - carried) > Math.Max(1000, 0.01 * Math.Max(Math.Abs(c.N), Math.Abs(up?.N ?? 0))))
                 warnings.Add($"{c.CaseName}: the beam shears give {fromBeam / 1e3:0.0} kN but the column{(other is null ? " carries" : "s carry")} {carried / 1e3:0.0} kN. Check for a load or support at the node.");

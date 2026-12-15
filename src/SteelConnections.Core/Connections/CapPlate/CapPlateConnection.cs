@@ -50,14 +50,23 @@ public sealed class CapPlateCase : ConnectionCase
         Input.Forces.Select(x => (IReadOnlyList<string>)new[] { x.CaseName, K(x.NColumn), K(x.Vx), K(x.Vy), M(x.MAboutY), M(x.MAboutX), M(x.MBeam), K(x.VBeam) }).ToList());
 
     public override ConnectionDesign Design(NationalAnnex na) => new CapPlateResult(this, CapPlateDesigner.Design(Input.Members, Input.Forces, na,
-        beamEndDistance: IsBeamEnd ? AssumedEnd : null));
+        beamEndDistance: IsBeamEnd ? AssumedEnd : null, skewDeg: Input.SkewDeg));
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new CapPlateResult(this, CapPlateDesigner.Verify(Input.Members, (CapPlateGeometry)geometry, Input.Forces, na));
 
     /// <summary>
     /// Column centre to beam end, mm. Robot only has the bar's axis, so this is assumed: just past the bolts beside the column.
     /// </summary>
-    internal double AssumedEnd => Math.Ceiling((Input.Members.Column.H / 2 + 1.5 * 18 + 25) / 5) * 5;
+    internal double AssumedEnd => Math.Ceiling((Input.Members.Column.H / 2 + SkewExtra + 1.5 * 18 + 25) / 5) * 5;
+    /// <summary>The bolts of a skewed beam are further apart to stay clear of the column's corners.</summary>
+    private double SkewExtra
+    {
+        get
+        {
+            double a = Math.Abs(Input.SkewDeg) * Math.PI / 180, h = Input.Members.Column.H;
+            return ((h + (Input.Members.Beam.B - 60) * Math.Sin(a)) / Math.Cos(a) - h) / 2;
+        }
+    }
 
     /// <summary>Corner cut of the stiffeners, clear of the beam's root radius.</summary>
     internal double Snipe => Math.Ceiling((Input.Members.Beam.R + 5) / 5) * 5;
@@ -101,7 +110,7 @@ public sealed class CapPlateCase : ConnectionCase
         return new CapPlateGeometry(N("tp"), N("lp"), N("bp"), FieldOf.Steel(v["steel"]),
             BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), N("p"), N("g"), N("a"),
             (bool)v["stiff"] ? new BearingStiffenerPair(N("bs"), N("ts"), Snipe) : null, N("as"), (bool)v["contact"],
-            v.ContainsKey("end") ? N("end") : null);
+            v.ContainsKey("end") ? N("end") : null, Input.SkewDeg);
     }
 }
 
@@ -110,7 +119,7 @@ public sealed class CapPlateResult : ConnectionDesign
 {
     private readonly CapPlateCase _case;
     /// <summary>The FEM model has one column, below the beam.</summary>
-    public bool HasFem => !_case.Joint.Above;
+    public bool HasFem => !_case.Joint.Above && Design.Geometry.SkewDeg == 0;
     public CapPlateResult(CapPlateCase c, CapPlateDesign design) { _case = c; Design = design; }
 
     public CapPlateDesign Design { get; }
@@ -132,6 +141,11 @@ public sealed class CapPlateResult : ConnectionDesign
         }
     }
 
+    public override IReadOnlyList<string> Warnings => Design.Geometry.SkewDeg == 0 ? Array.Empty<string>() : new[]
+    {
+        $"Assumption: the beam is at {Math.Abs(Design.Geometry.SkewDeg):0.#}° to the column. The plate is square to the column and the bolts run along the beam. Check this against the drawings.",
+    };
+
     public override string NotChecked => "Not checked: lateral buckling of the beam and buckling of the column.";
     public override string Codes => "EN 1993-1-8, EN 1993-1-1, EN 1993-1-5";
     public override IReadOnlyList<string> Limitations => new[]
@@ -139,7 +153,7 @@ public sealed class CapPlateResult : ConnectionDesign
         "Buckling of the column is not checked.",
         "Lateral torsional buckling of the beam is not checked.",
         "The beam is only checked in bending with shear at this column, not along its length.",
-    }.Concat(_case.Joint.Above ? new[] { "The column stands on the beam. The checks call the plate under it the cap plate." } : new string[0]).Concat(Design.Geometry.IsBeamEnd ? new[] { "The distance from the column centre to the beam end is not in the Robot model. Check it against the drawings." } : new string[0]).ToList();
+    }.Concat(_case.Joint.Above ? new[] { "The column stands on the beam. The checks call the plate under it the cap plate." } : new string[0]).Concat(Design.Geometry.IsBeamEnd ? new[] { "The distance from the column centre to the beam end is not in the Robot model. Check it against the drawings." } : new string[0]).Concat(Design.Geometry.SkewDeg != 0 ? new[] { "The column weld is checked as if the column were square to the beam. The forces are turned to the beam." } : new string[0]).ToList();
 
     public override IReadOnlyList<(string Name, string Text)> Inputs => BeamText().Concat(ColumnText()).Concat(StiffenerText()).ToList();
 
@@ -153,7 +167,7 @@ public sealed class CapPlateResult : ConnectionDesign
     internal IEnumerable<(string Name, string Text)> ColumnText()
     {
         var (g, c) = (Design.Geometry, Design.Members.Column);
-        yield return ("Column", $"{c.Name}, {Design.Members.ColumnSteel}: {c.H:0.#} mm along the beam, {c.B:0.#} mm across, t = {c.T:0.#} mm");
+        yield return ("Column", $"{c.Name}, {Design.Members.ColumnSteel}: {c.H:0.#} mm along the beam, {c.B:0.#} mm across, t = {c.T:0.#} mm" + (g.SkewDeg != 0 ? $". The beam is at {Math.Abs(g.SkewDeg):0.#}° to it" : ""));
         yield return ("Cap plate", $"{g.Lp:0.#} × {g.Bp:0.#} × {g.Tp:0.#} mm, {g.PlateSteel}");
         yield return ("Bolts", $"4 × {g.Bolt} {g.BoltGrade}, p = {g.P:0.#} mm along the beam, g = {g.G:0.#} mm across. Holes {g.Bolt.D0:0.#} mm. e1 = {g.E1:0.#}, e2 = {g.E2Plate:0.#} mm");
         yield return ("Column weld", $"Fillet weld all round, throat a = {g.ColumnWeldThroat:0.#} mm." + (g.ContactBearing ? " Column end machined: compression goes through contact." : ""));

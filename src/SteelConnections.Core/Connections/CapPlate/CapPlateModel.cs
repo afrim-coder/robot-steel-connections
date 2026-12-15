@@ -56,7 +56,7 @@ public sealed record CapPlateGeometry(
         (Stiffeners is { } s ? $", web stiffeners 2 × {s.Bs:0}×{s.Ts:0}, stiffener welds a = {StiffenerWeldThroat:0}" : ", no web stiffeners") +
         (ContactBearing ? ", column end in full contact" : "") +
         (BeamEndDistance is { } e ? $", beam end {e:0} mm from the column centre" : "") +
-        (SkewDeg != 0 ? $", beam skewed {SkewDeg:0.#}° to the column (plate square to the column, bolts along the beam)" : "");
+        (SkewDeg != 0 ? $", beam skewed {Math.Abs(SkewDeg):0.#}° to the column (plate square to the column, bolts along the beam)" : "");
 }
 
 public sealed record CapPlateMembers(

@@ -18,7 +18,8 @@ public sealed record StackedGeometry(CapPlateGeometry Below, CapPlateGeometry Ab
         static string Plate(CapPlateGeometry g) => $"{g.Lp:0}×{g.Bp:0}×{g.Tp:0} {g.PlateSteel}, 4 × {g.Bolt} {g.BoltGrade} (p = {g.P:0}, g = {g.G:0}), column weld a = {g.ColumnWeldThroat:0}" + (g.ContactBearing ? ", column end in full contact" : "");
         return $"Plate below the beam {Plate(Below)}. Plate on top {Plate(Above)}. "
             + (Below.Stiffeners is { } s ? $"Web stiffeners 2 × {s.Bs:0}×{s.Ts:0}, welds a = {Below.StiffenerWeldThroat:0}" : "No web stiffeners")
-            + (Below.BeamEndDistance is { } e ? $", beam end {e:0} mm from the column centre" : "");
+            + (Below.BeamEndDistance is { } e ? $", beam end {e:0} mm from the column centre" : "")
+            + (Below.SkewDeg != 0 ? $", beam skewed {Math.Abs(Below.SkewDeg):0.#}° to the columns (plates square to the columns, bolts along the beam)" : "");
     }
 }
 
@@ -52,7 +53,7 @@ public sealed class StackedColumnCase : ConnectionCase
 
     public override ConnectionDesign Design(NationalAnnex na)
     {
-        CapPlateDesign One(CapPlateCase c) => CapPlateDesigner.Design(c.Input.Members, c.Input.Forces, na, beamEndDistance: End);
+        CapPlateDesign One(CapPlateCase c) => CapPlateDesigner.Design(c.Input.Members, c.Input.Forces, na, beamEndDistance: End, skewDeg: c.Input.SkewDeg);
         var (below, above) = (One(Below), One(Above));
         // The stiffeners serve both columns. Take the heavier ones, then make a plate thicker if it needs that with them.
         var both = new[] { below.Geometry, above.Geometry }.Where(g => g.Stiffeners != null).ToList();
@@ -95,10 +96,10 @@ public sealed class StackedColumnCase : ConnectionCase
     {
         double N(string key) => (double)v[key];
         var stiffeners = (bool)v["stiff"] ? new BearingStiffenerPair(N("bs"), N("ts"), Below.Snipe) : null;
-        CapPlateGeometry Plate(string k) => new(N(k + "tp"), N(k + "lp"), N(k + "bp"), FieldOf.Steel(v[k + "steel"]),
+        CapPlateGeometry Plate(string k, double skew) => new(N(k + "tp"), N(k + "lp"), N(k + "bp"), FieldOf.Steel(v[k + "steel"]),
             BoltSize.Get((string)v[k + "bolt"]), BoltGrade.Parse((string)v[k + "boltGrade"]), N(k + "p"), N(k + "g"), N(k + "a"),
-            stiffeners, N("as"), (bool)v[k + "contact"], v.ContainsKey("end") ? N("end") : null);
-        return new StackedGeometry(Plate("below."), Plate("above."));
+            stiffeners, N("as"), (bool)v[k + "contact"], v.ContainsKey("end") ? N("end") : null, skew);
+        return new StackedGeometry(Plate("below.", Below.Input.SkewDeg), Plate("above.", Above.Input.SkewDeg));
     }
 }
 
@@ -126,6 +127,7 @@ public sealed class StackedColumnResult : ConnectionDesign
     public override IReadOnlyList<CheckResult> Governing { get; }
     public override bool IsMemberCheck(CheckResult c) => CapPlateDesign.IsMemberCheck(c);
     public override string MemberWarning => _below.MemberWarning;
+    public override IReadOnlyList<string> Warnings => _below.Warnings.Concat(_above.Warnings).Distinct().ToList();
     public override string NotChecked => _below.NotChecked;
     public override string Codes => _below.Codes;
     public override IReadOnlyList<string> Limitations => _below.Limitations.Concat(new[] { "The plate under the upper column is called cap plate in the checks (On top)." }).ToList();

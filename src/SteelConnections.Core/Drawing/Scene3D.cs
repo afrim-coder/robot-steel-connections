@@ -38,15 +38,25 @@ internal sealed class Scene3D
     public double Bias { get; set; }
     /// <summary>Turns the next upright parts upside down: z becomes this height minus z.</summary>
     public double? Mirror { get; set; }
-    /// <summary>Direction to the viewer.</summary>
-    public double EyeX => _toEye.X;
-    public double EyeY => _toEye.Y;
+    /// <summary>Turns the next parts about the vertical axis, degrees counterclockwise seen from above, then moves them.</summary>
+    public (double Turn, double X, double Y, double Z) Frame { get; set; }
+    private V3 Turned(V3 p, int way = 1)
+    {
+        double a = way * Frame.Turn * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+        return new(p.X * cos - p.Y * sin, p.X * sin + p.Y * cos, p.Z);
+    }
+    private V3 Placed(V3 p) => Turned(p) + new V3(Frame.X, Frame.Y, Frame.Z);
+
+    /// <summary>Direction to the viewer, in the axes of the parts now added.</summary>
+    public double EyeX => Turned(_toEye, -1).X;
+    public double EyeY => Turned(_toEye, -1).Y;
     public double EyeZ => _toEye.Z;
 
     private Pt S(V3 p) => new(p.Dot(_right), p.Dot(_up));
 
     private void Face(V3 o, V3 u, V3 w, Tone tone)   // parallelogram, outward normal u × w
     {
+        (o, u, w) = (Placed(o), Turned(u), Turned(w));
         var n = u.Cross(w);
         if (n.Dot(n) < 1e-9) return;   // a part without size, such as a notch of 0 mm, has no faces
         n = n.Unit();
@@ -96,6 +106,7 @@ internal sealed class Scene3D
             .Select(a => centre + u * (r * Math.Cos(a)) + w * (r * Math.Sin(a))).ToList();
         for (int i = 0; i < sides; i++)
             Face(ring[i] + axis * from, ring[(i + 1) % sides] - ring[i], axis * (to - from), tone);
+        ring = ring.Select(Placed).ToList(); centre = Placed(centre); axis = Turned(axis);
         foreach (int end in new[] { 1, -1 })
         {
             if (end * axis.Dot(_toEye) <= 1e-6) continue;
