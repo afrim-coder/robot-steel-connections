@@ -39,7 +39,7 @@ public interface IConnectionGeometry
 /// <summary>One input in the ribbon.</summary>
 /// <param name="Key">Name under which the value comes back. Empty: only a text, no input.</param>
 /// <param name="Value">A double, a bool, or a string that is one of Options.</param>
-/// <param name="EnabledBy">Key of a bool field that switches this one on.</param>
+/// <param name="EnabledBy">Key of a bool field that switches this one on. With "!" in front it switches this one off.</param>
 public sealed record InputField(string Group, string Key, string Label, object? Value, double Min = 0, double Max = 0, double Step = 1,
     IReadOnlyList<string>? Options = null, string? EnabledBy = null);
 

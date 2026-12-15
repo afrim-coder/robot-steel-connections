@@ -79,6 +79,29 @@ public class ConnectionTypeTests
     }
 
     [Fact]
+    public void An_extended_fin_plate_has_no_notches_and_its_twist_is_a_warning()
+    {
+        var c = (FinPlateCase)new FinPlateType().TryCreate(Node20(), out _)!;
+        var g = new FinPlateGeometry(10, SteelConnections.Core.Materials.SteelGrade.S355, SteelConnections.Core.Bolts.BoltSize.Get("M20"), SteelConnections.Core.Bolts.BoltGrade.G8_8,
+            2, 55, 60, 30, 10, 35, 35, 5, 30, 30, 100);
+        var v = c.Fields(g).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        Assert.Equal(g, c.Geometry(v));
+        v["extended"] = true;
+        var e = (FinPlateGeometry)c.Geometry(v);
+        Assert.Equal((0, 0, 0, 96.75, 141.75), (e.NotchTop, e.NotchBottom, e.NotchLength, e.PrimaryOutstand, e.Z));
+        var d = c.Verify(e, NationalAnnex.Netherlands);
+        Assert.DoesNotContain(d.Governing, x => double.IsInfinity(x.Rd));   // never shown as passed
+        Assert.Contains(d.Warnings, w => w.Contains("26.7 kNm"));
+        Assert.All(d.Views().Append(d.View3D()).SelectMany(x => x.Primitives).OfType<SteelConnections.Core.Drawing.Polygon>(),
+            x => Assert.True(x.Light is >= 0 and <= 1 && x.Points.All(p => double.IsFinite(p.X) && double.IsFinite(p.Y))));   // can be drawn
+        // Back to a plate that is not extended: the needed notches are there again
+        v = c.Fields(e).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        v["extended"] = false;
+        Assert.Equal(g, c.Geometry(v));
+        Assert.Contains(c.Verify(g with { NotchTop = 0 }, NationalAnnex.Netherlands).Warnings, w => w.Contains("top flange"));
+    }
+
+    [Fact]
     public void Every_refusal_says_why() =>
         Assert.All(ConnectionTypes.All.SelectMany(t => new[] { Node21() with { Support = null }, Node22() with { Members = Node22().Members.Take(1).ToArray() } }
             .Select(j => (Found: t.TryCreate(j, out string why), Why: why))), r => { Assert.Null(r.Found); Assert.NotEqual("", r.Why); });

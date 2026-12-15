@@ -89,6 +89,7 @@ public sealed class DesignInputs
 
     private void Enable()
     {
-        foreach (var f in _fields.Where(f => f.EnabledBy != null)) _inputs[f.Key].Enabled = ((CheckBox)_inputs[f.EnabledBy!]).Checked;
+        foreach (var f in _fields.Where(f => f.EnabledBy != null))
+            _inputs[f.Key].Enabled = ((CheckBox)_inputs[f.EnabledBy!.TrimStart('!')]).Checked != f.EnabledBy!.StartsWith("!");
     }
 }

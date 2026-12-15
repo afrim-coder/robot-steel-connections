@@ -44,7 +44,9 @@ internal sealed class Scene3D
 
     private void Face(V3 o, V3 u, V3 w, Tone tone)   // parallelogram, outward normal u × w
     {
-        var n = u.Cross(w).Unit();
+        var n = u.Cross(w);
+        if (n.Dot(n) < 1e-9) return;   // a part without size, such as a notch of 0 mm, has no faces
+        n = n.Unit();
         if (n.Dot(_toEye) <= 1e-6) return;
         double shade = 0.55 + 0.45 * Math.Max(0, n.Dot(_light));
         int nu = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(u.Dot(u)) / 20)), nw = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(w.Dot(w)) / 20));

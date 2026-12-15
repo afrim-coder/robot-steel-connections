@@ -17,15 +17,17 @@ public static class FinPlateViews
     /// <summary>Which parts to draw in red for a failing check.</summary>
     private static readonly (string Prefix, Part Part)[] Map =
     {
-        ("Detailing: plate e", Part.Plate | Part.Bolts), ("Detailing: plate clears", Part.Plate), ("Detailing: ductility", Part.Plate),
+        ("Detailing: plate e", Part.Plate | Part.Bolts), ("Detailing: plate clears", Part.Plate), ("Detailing: secondary clear", Part.Secondary), ("Detailing: ductility", Part.Plate),
         ("Detailing: notch", Part.Secondary), ("Detailing: ", Part.Bolts),
         ("Bolt group", Part.Bolts), ("Bearing, fin plate", Part.Plate), ("Bearing, secondary", Part.Secondary),
-        ("Fin plate to primary", Part.Weld), ("Fin plate", Part.Plate), ("Secondary", Part.Secondary), ("Primary", Part.Primary),
+        ("Fin plate to primary", Part.Weld), ("Extended plate", Part.Weld), ("Fin plate", Part.Plate), ("Secondary", Part.Secondary), ("Primary", Part.Primary),
     };
     private static Part Failing(FinPlateDesign d) => d.Detailing.Concat(d.Outcome.Governing).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
 
-    private static double Shown(FinPlateGeometry g) => Math.Max(g.PlateWidth, g.Gap + g.NotchLength) + 80;
+    /// <summary>Where the beam that ends here starts.</summary>
+    private static double End(FinPlateGeometry g) => g.PrimaryOutstand + g.Gap;
+    private static double Shown(FinPlateGeometry g) => Math.Max(g.PlateWidth, End(g) + g.NotchLength) + 80;
 
     public static IReadOnlyList<View> All(FinPlateDesign d) => new[] { Elevation(d), Plan(d) };
 
@@ -33,7 +35,7 @@ public static class FinPlateViews
     {
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
-        double far = Shown(g), t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, top = -g.PlateTopFromBeamTop, low = top - g.Hp;
+        double far = Shown(g), t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, top = -g.PlateTopFromBeamTop, low = top - g.Hp, end = End(g);
 
         // The beam that runs on, cut through
         v.Rect(mid - p.B / 2, -p.Tf, mid + p.B / 2, 0, Tone.Column, Ink(bad, Part.Primary));
@@ -41,18 +43,24 @@ public static class FinPlateViews
         v.Rect(-p.Tw, -p.H + p.Tf, 0, -p.Tf, Tone.Column, Ink(bad, Part.Primary));
 
         // The beam that ends here, with its notches
-        double upper = -g.NotchTop, under = -s.H + g.NotchBottom, notch = g.Gap + g.NotchLength;
-        var outline = new List<Pt> { new(g.Gap, under), new(g.Gap, upper) };
+        double upper = -g.NotchTop, under = -s.H + g.NotchBottom, notch = end + g.NotchLength;
+        var outline = new List<Pt> { new(end, under), new(end, upper) };
         if (g.NotchTop > 0) { outline.Add(new(notch, upper)); outline.Add(new(notch, 0)); }
         outline.Add(new(far, 0)); outline.Add(new(far, -s.H));
         if (g.NotchBottom > 0) { outline.Add(new(notch, -s.H)); outline.Add(new(notch, under)); }
         v.Poly(Tone.Beam, Ink(bad, Part.Secondary), outline.ToArray());
-        v.Line(g.NotchTop > s.Tf ? notch : g.Gap, -s.Tf, far, -s.Tf, Ink(bad, Part.Secondary));
-        v.Line(g.NotchBottom > s.Tf ? notch : g.Gap, -s.H + s.Tf, far, -s.H + s.Tf, Ink(bad, Part.Secondary));
+        v.Line(g.NotchTop > s.Tf ? notch : end, -s.Tf, far, -s.Tf, Ink(bad, Part.Secondary));
+        v.Line(g.NotchBottom > s.Tf ? notch : end, -s.H + s.Tf, far, -s.H + s.Tf, Ink(bad, Part.Secondary));
 
-        v.Rect(0, low, g.PlateWidth, top, Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate));
-        v.Line(g.Gap, Math.Max(low, under), g.Gap, Math.Min(top, upper), Stroke.Hidden);   // beam end behind the plate
-        v.Rect(0, low, leg, top, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
+        // An extended plate fills the space between the flanges and goes on past their tips.
+        double o = g.PrimaryOutstand, high = -p.Tf, deep = -p.H + p.Tf;
+        v.Poly(Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate), g.Extended
+            ? new Pt[] { new(0, deep), new(o, deep), new(o, low), new(g.PlateWidth, low), new(g.PlateWidth, top), new(o, top), new(o, high), new(0, high) }
+            : new Pt[] { new(0, low), new(g.PlateWidth, low), new(g.PlateWidth, top), new(0, top) });
+        v.Line(end, Math.Max(low, under), end, Math.Min(top, upper), Stroke.Hidden);   // beam end behind the plate
+        v.Rect(0, g.Extended ? deep : low, leg, g.Extended ? high : top, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
+        if (g.Extended)
+            foreach (double z in new[] { high - leg, deep }) v.Rect(leg, z, o, z + leg, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
         foreach (double z in Bolts(g))
         {
             double r = g.Bolt.D0;
@@ -68,7 +76,7 @@ public static class FinPlateViews
         v.DimV(low, top, left - 4 * t, left, $"{g.Hp:0.#}");
         v.DimH(0, g.Z, bottom - 2 * t, bottom, $"{g.Z:0.#}");
         v.DimH(g.Z, g.PlateWidth, bottom - 2 * t, bottom, $"{g.E2Plate:0.#}");
-        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Gap, notch, 1.5 * t, 0, $"{g.NotchLength:0.#}");
+        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(end, notch, 1.5 * t, 0, $"{g.NotchLength:0.#}");
         if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
         v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
         if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");
@@ -88,14 +96,14 @@ public static class FinPlateViews
     {
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
-        double far = Shown(g), t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, half = s.B / 2 + 25, web = s.Tw / 2, plate = -web - g.Tp;
+        double far = Shown(g), t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, half = s.B / 2 + 25, web = s.Tw / 2, plate = -web - g.Tp, end = End(g);
 
         v.Rect(-p.Tw, -half, 0, half, Tone.Column, Ink(bad, Part.Primary));
         foreach (int k in new[] { -1, 1 }) v.Line(mid + k * p.B / 2, -half, mid + k * p.B / 2, half, Stroke.Hidden);   // flange edges
-        double flange = g.NotchTop > 0 ? g.Gap + g.NotchLength : g.Gap;
+        double flange = g.NotchTop > 0 ? end + g.NotchLength : end;
         foreach (int k in new[] { -1, 1 }) v.Line(flange, k * s.B / 2, far, k * s.B / 2, Stroke.Hidden);
         v.Line(flange, -s.B / 2, flange, s.B / 2, Stroke.Hidden);
-        v.Rect(g.Gap, -web, far, web, Tone.Beam, Ink(bad, Part.Secondary));
+        v.Rect(end, -web, far, web, Tone.Beam, Ink(bad, Part.Secondary));
         v.Rect(0, plate, g.PlateWidth, -web, Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate));
         foreach (var (y, k) in new[] { (-web, 1), (plate, -1) })
             v.Poly(Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld), new(0, y), new(leg, y), new(0, y + k * leg));
@@ -105,8 +113,8 @@ public static class FinPlateViews
         v.Rect(g.Z - w, web, g.Z + w, web + 0.65 * db, tone, ink);
         v.Line(g.Z, plate - 1.1 * db - 10, g.Z, web + 0.65 * db + 10, Stroke.Centre);
 
-        v.DimH(0, g.Gap, -half - 2 * t, -half, $"{g.Gap:0.#}");
-        v.DimH(g.Gap, g.Z, -half - 2 * t, -half, $"{g.E2Beam:0.#}");
+        v.DimH(0, end, -half - 2 * t, -half, $"{end:0.#}");
+        v.DimH(end, g.Z, -half - 2 * t, -half, $"{g.E2Beam:0.#}");
         v.DimH(g.Z, g.PlateWidth, -half - 2 * t, -half, $"{g.E2Plate:0.#}");
         double tx = far + 1.5 * t;
         v.Leader(far - 10, 0, tx, 0, $"{s.Name}, tw = {s.Tw:0.#}", bad.HasFlag(Part.Secondary));
@@ -122,22 +130,23 @@ public static class FinPlateViews
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var scene = new Scene3D(yaw, pitch);
         double far = Shown(g) + 60, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, web = s.Tw / 2, plate = -web - g.Tp, db = g.Bolt.D;
-        double top = -g.PlateTopFromBeamTop, low = top - g.Hp, front = plate - 1.1 * db - 8, back = s.B / 2 + 60;
+        double top = -g.PlateTopFromBeamTop, low = top - g.Hp, front = plate - 1.1 * db - 8, back = s.B / 2 + 60, end = End(g);
 
         // Beams stay in their own colour: red would hide the bolts. The flat views show them in red.
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, -p.Tf, 0, Tone.Column);
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, -p.H, -p.H + p.Tf, Tone.Column);
         scene.Box(-p.Tw, 0, front, back, -p.H + p.Tf, -p.Tf, Tone.Column);
-        double notch = g.Gap + g.NotchLength, upper = -Math.Max(g.NotchTop, s.Tf), under = -s.H + Math.Max(g.NotchBottom, s.Tf);
-        scene.Box(g.Gap, notch, -web, web, under, upper, Tone.Beam);
+        double notch = end + g.NotchLength, upper = -Math.Max(g.NotchTop, s.Tf), under = -s.H + Math.Max(g.NotchBottom, s.Tf);
+        scene.Box(end, notch, -web, web, under, upper, Tone.Beam);
         scene.Box(notch, far, -web, web, -s.H + s.Tf, -s.Tf, Tone.Beam);
-        scene.Box(g.NotchTop > 0 ? notch : g.Gap, far, -s.B / 2, s.B / 2, -s.Tf, 0, Tone.Beam);
-        scene.Box(g.NotchBottom > 0 ? notch : g.Gap, far, -s.B / 2, s.B / 2, -s.H, -s.H + s.Tf, Tone.Beam);
+        scene.Box(g.NotchTop > 0 ? notch : end, far, -s.B / 2, s.B / 2, -s.Tf, 0, Tone.Beam);
+        scene.Box(g.NotchBottom > 0 ? notch : end, far, -s.B / 2, s.B / 2, -s.H, -s.H + s.Tf, Tone.Beam);
 
         scene.Bias = scene.EyeY < 0 ? 6 : -6;   // the plate lies against the web
-        scene.Box(0, g.PlateWidth, plate, -web, low, top, Fill(bad, Part.Plate, Tone.Plate));
+        scene.Box(g.PrimaryOutstand, g.PlateWidth, plate, -web, low, top, Fill(bad, Part.Plate, Tone.Plate));
+        if (g.Extended) scene.Box(0, g.PrimaryOutstand, plate, -web, -p.H + p.Tf, -p.Tf, Fill(bad, Part.Plate, Tone.Plate));
         scene.Bias = scene.EyeY < 0 ? 10 : 0;
-        scene.Box(0, leg, plate - leg, plate, low, top, Fill(bad, Part.Weld, Tone.Weld));
+        scene.Box(0, leg, plate - leg, plate, g.Extended ? -p.H + p.Tf : low, g.Extended ? -p.Tf : top, Fill(bad, Part.Weld, Tone.Weld));
         var tone = Fill(bad, Part.Bolts, Tone.Bolt);
         foreach (double z in Bolts(g))
         {
