@@ -76,13 +76,17 @@ public static class HeaderPlateChecks
         double top = g.PlateTopFromBeamTop + g.SecondaryTopDrop;
         yield return D("Detailing: plate clears primary top flange", "Fabrication", "plate top ≥ tf1 + r1", pri.Tf + pri.R, top);
         yield return D("Detailing: plate clears primary bottom flange", "Fabrication", "plate bottom ≤ h1 − tf1 − r1", top + g.Hp, pri.H - pri.Tf - pri.R);
-        double stTop = g.NotchTop > 0 && g.HasNotchStiffeners ? g.NotchTop + g.NotchStiffenerThickness + g.WeldThroat : 0;
-        double stBot = g.NotchBottom > 0 && g.HasNotchStiffeners ? g.NotchBottom + g.NotchStiffenerThickness + g.WeldThroat : 0;
+        // The notch stiffeners stop behind the end plate; only the web-to-plate welds (which stop a short of the plate
+        // ends) must fit between them.
+        double stTop = g.NotchTop > 0 && g.HasNotchStiffeners ? g.NotchTop + g.NotchStiffenerThickness - g.WeldThroat : 0;
+        double stBot = g.NotchBottom > 0 && g.HasNotchStiffeners ? g.NotchBottom + g.NotchStiffenerThickness - g.WeldThroat : 0;
         yield return D("Detailing: plate within secondary web", "Fabrication",
-            "plate top ≥ max(notch + ts + a, tf2 + r2)", Math.Max(Math.Max(g.NotchTop, stTop), sec.Tf + sec.R), g.PlateTopFromBeamTop);
+            "plate top ≥ max(notch, tf2 + r2); web weld clears stiffener: plate top + a ≥ notch + ts",
+            Math.Max(Math.Max(g.NotchTop, stTop), sec.Tf + sec.R), g.PlateTopFromBeamTop);
         if (stBot > 0)
-            yield return D("Detailing: plate clears bottom notch stiffener", "Fabrication",
-                "plate bottom ≤ h2 − notch − ts − a", g.PlateTopFromBeamTop + g.Hp, sec.H - stBot);
+            yield return D("Detailing: web weld clears bottom notch stiffener", "Fabrication",
+                "plate bottom − a ≤ h2 − notch − ts", g.PlateTopFromBeamTop + g.Hp, sec.H - stBot);
+        yield return D("Detailing: at least 2 bolt rows", "SCI P358 (torsional restraint, robustness)", "rows ≥ 2", 2, g.Rows);
         double needTop = Math.Max(0, pri.Tf + pri.R - g.SecondaryTopDrop);
         if (needTop > 0)
             yield return D("Detailing: top notch clears primary flange", "Fabrication", "top notch ≥ tf1 + r1 − level drop", needTop, g.NotchTop);
@@ -260,7 +264,7 @@ public static class HeaderPlateDesigner
             int maxRows = Math.Max(1, (int)Math.Floor((bottom - top - 2 * e1) / p1) + 1);
             foreach (var tp in new double[] { 8, 10, 12 }.Where(t => t <= 0.5 * b.D))
             foreach (var a in new double[] { 4, 5, 6 })
-            for (int rows = 1; rows <= maxRows; rows++)
+            for (int rows = Math.Min(2, maxRows); rows <= maxRows; rows++)
             {
                 // Grow the end distance so the plate reaches 0.6·h2 when it fits (SCI torsional restraint)
                 double e1r = Math.Max(e1, Up5((0.6 * sec.H - (rows - 1) * p1) / 2));
@@ -277,8 +281,8 @@ public static class HeaderPlateDesigner
                 foreach (var (ts, td) in options)
                 {
                     // Plate must sit between the notch stiffeners with room for its weld
-                    double topS = notchTop > 0 && ts > 0 ? Math.Max(top, Up5(notchTop + ts + a)) : top;
-                    double botS = notchBottom > 0 && ts > 0 ? Math.Min(bottom, sec.H - notchBottom - ts - a) : bottom;
+                    double topS = notchTop > 0 && ts > 0 ? Math.Max(top, notchTop + ts - a) : top;
+                    double botS = notchBottom > 0 && ts > 0 ? Math.Min(bottom, sec.H - notchBottom - ts + a) : bottom;
                     double e1s = e1r;
                     if ((rows - 1) * p1 + 2 * e1s > botS - topS) e1s = e1;
                     if ((rows - 1) * p1 + 2 * e1s > botS - topS) continue;
