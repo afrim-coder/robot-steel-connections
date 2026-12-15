@@ -10,7 +10,6 @@
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
-    <ComVisible>true</ComVisible>
     <RobotExeDir Condition="'$(RobotExeDir)' == ''">C:\Program Files\Autodesk\Robot Structural Analysis Professional 2027\Exe</RobotExeDir>
   </PropertyGroup>
   <ItemGroup>

@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using RobotOM;
 
+// Only classes marked ComVisible(true) below are exposed to Robot.
+[assembly: ComVisible(false)]
+
 namespace SteelConnections.RobotAddIn;
 
 /// <summary>
