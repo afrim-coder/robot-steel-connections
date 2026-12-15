@@ -29,7 +29,11 @@ public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPla
 
         double alongZ = Math.Abs(c.Zx * b.Dx + c.Zy * b.Dy);   // |cos| of the angle between local z and the beam
         bool zAlongBeam = alongZ > 0.9999;
-        if (!zAlongBeam && alongZ > 0.01) return Fail("the column is turned at an angle to the beam", out reason);
+        if (!zAlongBeam && alongZ > 0.01)
+        {
+            double angle = Math.Acos(Math.Min(1, alongZ)) * 180 / Math.PI;
+            return Fail($"the column is turned at an angle to the beam ({Math.Min(angle, 90 - angle):0.#}°). Only square joints are supported", out reason);
+        }
         if (c.Zx * c.Zx + c.Zy * c.Zy < 0.99) return Fail("the column's local axes could not be read", out reason);
 
         SteelGrade beamSteel, columnSteel;

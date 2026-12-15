@@ -14,11 +14,11 @@ public static class CapPlate3D
         Tone T(CapPlatePart p, Tone normal) => bad.HasFlag(p) ? Tone.Fail : normal;
         var s = new Scene3D(yaw, pitch);
 
-        double half = Math.Max(g.Lp, c.H) / 2 + 90, leg = g.ColumnWeldThroat * Math.Sqrt(2);
+        double half = Math.Max(g.Lp, c.H) / 2 + 90, leg = g.ColumnWeldThroat * Math.Sqrt(2), from = -(g.BeamEndDistance ?? half);
         var beam = Tone.Beam;   // never red here: it would hide the bolts; the flat views show it
-        s.Box(-half, half, -b.B / 2, b.B / 2, 0, b.Tf, beam);
-        s.Box(-half, half, -b.Tw / 2, b.Tw / 2, b.Tf, b.H - b.Tf, beam);
-        s.Box(-half, half, -b.B / 2, b.B / 2, b.H - b.Tf, b.H, beam);
+        s.Box(from, half, -b.B / 2, b.B / 2, 0, b.Tf, beam);
+        s.Box(from, half, -b.Tw / 2, b.Tw / 2, b.Tf, b.H - b.Tf, beam);
+        s.Box(from, half, -b.B / 2, b.B / 2, b.H - b.Tf, b.H, beam);
         if (g.Stiffeners is { } st)
         {
             var tone = T(CapPlatePart.Stiffeners, Tone.Stiffener);

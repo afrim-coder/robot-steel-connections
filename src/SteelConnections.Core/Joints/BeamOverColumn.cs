@@ -31,8 +31,8 @@ public sealed record BeamOverColumnForces(string CaseName, double ColumnCompress
 }
 
 /// <summary>
-/// Recognises a beam running over the top of a column and collects its forces. Only geometry and
-/// statics here, no resistance checks.
+/// Recognises a beam that runs over the top of a column, or ends on it, and collects its forces. Only
+/// geometry and statics here, no resistance checks.
 /// </summary>
 public sealed class BeamOverColumn
 {
@@ -40,11 +40,12 @@ public sealed class BeamOverColumn
 
     public JointMember Column { get; }
     public JointMember BeamA { get; }
-    public JointMember BeamB { get; }
+    /// <summary>The beam part on the other side, or null if the beam ends on this column.</summary>
+    public JointMember? BeamB { get; }
     public IReadOnlyList<BeamOverColumnForces> Forces { get; }
     public IReadOnlyList<string> Warnings { get; }
 
-    private BeamOverColumn(JointMember column, JointMember a, JointMember b,
+    private BeamOverColumn(JointMember column, JointMember a, JointMember? b,
         IReadOnlyList<BeamOverColumnForces> forces, IReadOnlyList<string> warnings)
     { Column = column; BeamA = a; BeamB = b; Forces = forces; Warnings = warnings; }
 
@@ -58,27 +59,27 @@ public sealed class BeamOverColumn
         if (columns.Count != 1) return Fail($"expected one column at the node, found {columns.Count}", out reason);
         var col = columns[0];
         if (col.Dz > 0) return Fail("the column is above the node, not below it", out reason);
-        if (beams.Count != 2) return Fail($"expected two beam parts at the node, found {beams.Count}", out reason);
-        var (a, b) = (beams[0], beams[1]);
-        if (Math.Abs(a.Dz) > AlignmentTolerance || Math.Abs(b.Dz) > AlignmentTolerance)
-            return Fail("the beam is not horizontal", out reason);
-        if (Math.Abs(a.Dx * b.Dy - a.Dy * b.Dx) > AlignmentTolerance || a.Dx * b.Dx + a.Dy * b.Dy > 0)
-            return Fail("the two beam parts are not in one line", out reason);
-        if (a.Section.Shape != SectionShape.ISection || a.Section != b.Section)
-            return Fail("the beam parts are not the same I-section", out reason);
-        if (a.Material != b.Material) return Fail("the beam parts have different materials", out reason);
+        if (beams.Count is not (1 or 2)) return Fail($"expected one beam on the column, found {beams.Count} beam parts", out reason);
+        var (a, b) = (beams[0], beams.Count == 2 ? beams[1] : null);
+        if (beams.Any(m => Math.Abs(m.Dz) > AlignmentTolerance)) return Fail("the beam is not horizontal", out reason);
+        if (b != null && Math.Abs(a.Dx * b.Dy - a.Dy * b.Dx) > AlignmentTolerance)
+            return Fail("two beams meet at an angle on this column, at the same level. The model does not say which one runs on and which one stops", out reason);
+        if (b != null && a.Dx * b.Dx + a.Dy * b.Dy > 0) return Fail("both beam parts are on the same side of the column", out reason);
+        if (a.Section.Shape != SectionShape.ISection) return Fail($"the beam {a.Section.Name} is not an I-section", out reason);
+        if (b != null && a.Section != b.Section) return Fail("the beam parts are not the same I-section", out reason);
+        if (b != null && a.Material != b.Material) return Fail("the beam parts have different materials", out reason);
 
         var warnings = new List<string>();
         var forces = new List<BeamOverColumnForces>();
         foreach (var c in col.Forces)
         {
             var fa = a.Forces.FirstOrDefault(f => f.CaseName == c.CaseName);
-            var fb = b.Forces.FirstOrDefault(f => f.CaseName == c.CaseName);
-            if (fa is null || fb is null) return Fail($"the beam has no forces for {c.CaseName}", out reason);
-            forces.Add(new(c.CaseName, -c.N, c.Vy, c.Vz, c.My, c.Mz, fa.Vz, fb.Vz, fa.My, fb.My));
+            var fb = b?.Forces.FirstOrDefault(f => f.CaseName == c.CaseName);
+            if (fa is null || b != null && fb is null) return Fail($"the beam has no forces for {c.CaseName}", out reason);
+            forces.Add(new(c.CaseName, -c.N, c.Vy, c.Vz, c.My, c.Mz, fa.Vz, fb?.Vz ?? 0, fa.My, fb?.My ?? 0));
 
             // Statics: what the beam puts on the node must equal the column force.
-            double fromBeam = Upward(a, fa) + Upward(b, fb);
+            double fromBeam = Upward(a, fa) + (b is null ? 0 : Upward(b, fb!));
             if (Math.Abs(fromBeam + c.N) > Math.Max(1000, 0.01 * Math.Abs(c.N)))
                 warnings.Add($"{c.CaseName}: the beam shears give {fromBeam / 1e3:0.0} kN but the column carries {-c.N / 1e3:0.0} kN. Check for a load or support at the node.");
             if (c.N > 0) warnings.Add($"{c.CaseName}: uplift, the column is in tension.");

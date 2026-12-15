@@ -22,6 +22,7 @@ namespace SteelConnections.Fem;
 /// the model fail at some mesh sizes; solids do not need them.
 ///
 /// Cut ends: "COLUMN" (bottom, fixed), "BEAM_NEG" (x = −Ls) and "BEAM_POS" (x = +Ls), where the bar forces act.
+/// A beam that ends on the column lies on the +x side and has a free end at −BeamEndDistance, so no "BEAM_NEG".
 /// </summary>
 public sealed class CapPlateMesher
 {
@@ -42,8 +43,8 @@ public sealed class CapPlateMesher
         double tw2 = beam.Tw / 2, stiffY = st is null ? 0 : tw2 + st.Bs, stiffX = st is null ? 0 : st.Ts / 2;
         double shank = Math.Sqrt(g.Bolt.As) / 2, head = g.Bolt.Dm / 2 * Math.Sqrt(Math.PI) / 2;   // squares with the same area
 
-        double bx = g.P / 2, by = g.G / 2;
-        if (bx + head > g.Lp / 2 || by + head > Math.Min(g.Bp, beam.B) / 2 || by - head < tw2 + 0.5
+        double bx = g.P / 2, by = g.G / 2, from = -(g.BeamEndDistance ?? ls), lo = Math.Min(from, -g.Lp / 2);
+        if (bx + head > -from || bx + head > g.Lp / 2 || by + head > Math.Min(g.Bp, beam.B) / 2 || by - head < tw2 + 0.5
             || (bx - head < col.H / 2 && by - head < col.B / 2) || (st != null && bx - head < stiffX && by - head < stiffY))
             throw new InvalidOperationException("The bolts don't fit, so FEM can't run. Fix the spacing checks that fail first.");
 
@@ -52,7 +53,7 @@ public sealed class CapPlateMesher
         static double[] Snapped(double[] parts, params double[] bolt) =>
             parts.Concat(bolt.SelectMany(b => new[] { -b, b }).Where(b => parts.All(p => Math.Abs(p - b) > 1.5))).ToArray();
         double near = Math.Min(ls, g.Lp / 2 + 4 * h);
-        var xs = Grid(-ls, ls, Snapped(Both(g.Lp / 2, col.H / 2, col.H / 2 - col.T, stiffX, near), bx - head, bx - shank, bx + shank, bx + head),
+        var xs = Grid(lo, ls, Snapped(Both(g.Lp / 2, col.H / 2, col.H / 2 - col.T, stiffX, near).Append(from).ToArray(), bx - head, bx - shank, bx + shank, bx + head),
             x => Math.Abs(x) > near ? 2.5 * h : h);
         double wide = Math.Max(g.Bp, beam.B) / 2;
         var ys = Grid(-wide, wide, Snapped(Both(g.Bp / 2, beam.B / 2, col.B / 2, col.B / 2 - col.T, tw2, stiffY), by - head, by - shank, by + shank, by + head), _ => h);
@@ -86,10 +87,10 @@ public sealed class CapPlateMesher
             Math.Abs(x) < col.H / 2 && Math.Abs(y) < col.B / 2 && (Math.Abs(x) > col.H / 2 - col.T || Math.Abs(y) > col.B / 2 - col.T) ? ("COLWALL", Body.Support) : null);
         // Two layers give a plate its correct plastic bending resistance.
         Layers(-g.Tp, 0, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(x) < g.Lp / 2 && Math.Abs(y) < g.Bp / 2 ? ("PLATE", Body.Support) : null);
-        Layers(0, beam.Tf, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(y) < beam.B / 2 ? ("BFLANGE", Body.Beam) : null);
+        Layers(0, beam.Tf, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : x > from && Math.Abs(y) < beam.B / 2 ? ("BFLANGE", Body.Beam) : null);
         Layers(beam.Tf, beam.H - beam.Tf, Count(beam.H - 2 * beam.Tf, h), (x, y) =>
-            Math.Abs(y) < tw2 ? ("WEB", Body.Beam) : Math.Abs(x) < stiffX && Math.Abs(y) < stiffY ? ("STIFF", Body.Beam) : null);
-        Layers(beam.H - beam.Tf, beam.H, 1, (x, y) => Math.Abs(y) < beam.B / 2 ? ("TFLANGE", Body.Beam) : null);
+            x > from && Math.Abs(y) < tw2 ? ("WEB", Body.Beam) : Math.Abs(x) < stiffX && Math.Abs(y) < stiffY ? ("STIFF", Body.Beam) : null);
+        Layers(beam.H - beam.Tf, beam.H, 1, (x, y) => x > from && Math.Abs(y) < beam.B / 2 ? ("TFLANGE", Body.Beam) : null);
         AddHeads(0.8 * g.Bolt.D, beam.Tf, Body.Beam);
         AddHeads(-0.65 * g.Bolt.D, -g.Tp, Body.Support);
 
@@ -154,7 +155,7 @@ public sealed class CapPlateMesher
         void End(string name, Vec3 centre, Func<Vec3, bool> select) =>
             m.Ends[name] = new CutEnd(name, centre, Enumerable.Range(1, m.NodeCount).Where(i => select(m.Nodes[i])).ToList());
         End("COLUMN", new Vec3(0, 0, -g.Tp - lc), p => Math.Abs(p.Z + g.Tp + lc) < 1e-3);
-        End("BEAM_NEG", new Vec3(-ls, 0, beam.H / 2), p => Math.Abs(p.X + ls) < 1e-3);
+        if (!g.IsBeamEnd) End("BEAM_NEG", new Vec3(-ls, 0, beam.H / 2), p => Math.Abs(p.X + ls) < 1e-3);
         End("BEAM_POS", new Vec3(ls, 0, beam.H / 2), p => Math.Abs(p.X - ls) < 1e-3);
         return new Result(m, bolts, ls, lc);
     }

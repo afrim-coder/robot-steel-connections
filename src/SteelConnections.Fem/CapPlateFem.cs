@@ -25,7 +25,8 @@ public sealed record BarCut(bool NodeIsStart, Vec3 X, Vec3 Y, Vec3 Z, double[] A
 public sealed record CapPlateFemLoads(FemLoadCase Case, NodalLoad Column)
 {
     /// <param name="pos">Beam part on the side of +x.</param>
-    public static CapPlateFemLoads From(string name, BarCut pos, BarCut neg, BarCut column)
+    /// <param name="neg">The other part, or null if the beam ends on the column.</param>
+    public static CapPlateFemLoads From(string name, BarCut pos, BarCut? neg, BarCut column)
     {
         double to = pos.NodeIsStart ? 1 : -1;
         double length = Math.Sqrt(pos.X.X * pos.X.X + pos.X.Y * pos.X.Y);
@@ -47,7 +48,7 @@ public sealed record CapPlateFemLoads(FemLoadCase Case, NodalLoad Column)
         // The change in shear between node and cut is the line load on that piece.
         NodalLoad Line(BarCut b) => InFeAxes(b, i => i > 2 ? 0 : (b.NodeIsStart ? 1 : -1) * (b.AtCut[i] - b.AtNode[i]));
 
-        return new CapPlateFemLoads(new FemLoadCase(name, OnModel(neg), OnModel(pos), LineNeg: Line(neg), LinePos: Line(pos)), OnModel(column));
+        return new CapPlateFemLoads(new FemLoadCase(name, neg is null ? NodalLoad.Zero : OnModel(neg), OnModel(pos), LineNeg: neg is null ? null : Line(neg), LinePos: Line(pos)), OnModel(column));
     }
 }
 

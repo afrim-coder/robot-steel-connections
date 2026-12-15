@@ -134,7 +134,7 @@ public sealed class RobotModelReader
         return new NodeReport(node, rows, warnings, new JointInfo(node, members, supportName))
         {
             ReadCuts = FemLoads,
-            BarLengths = j => (Math.Min(Length(j.BeamA), Length(j.BeamB)), Length(j.Column)),
+            BarLengths = j => (Math.Min(Length(j.BeamA), j.BeamB is null ? double.MaxValue : Length(j.BeamB)), Length(j.Column)),
             ProjectName = _robot.Project.Name, ModelFile = _robot.Project.FileName, RobotVersion = _robot.ProgramVersion,
         };
     }
@@ -146,7 +146,7 @@ public sealed class RobotModelReader
     private CapPlateFemLoads FemLoads(BeamOverColumn joint, string caseName, double beam, double column)
     {
         int number = UlsCombinations().First(c => $"{c.Number}: {c.Name}" == caseName).Number;
-        return CapPlateFemLoads.From(caseName, Cut(joint.BeamA, number, beam), Cut(joint.BeamB, number, beam), Cut(joint.Column, number, column));
+        return CapPlateFemLoads.From(caseName, Cut(joint.BeamA, number, beam), joint.BeamB is null ? null : Cut(joint.BeamB, number, beam), Cut(joint.Column, number, column));
     }
 
     private BarCut Cut(JointMember m, int caseNumber, double distance)

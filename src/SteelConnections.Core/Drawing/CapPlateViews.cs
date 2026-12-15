@@ -19,7 +19,7 @@ public static class CapPlateViews
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         var v = new ViewBuilder();
-        double lx = g.Lp / 2, ly = g.Bp / 2, ext = lx + 25, t = v.Text;
+        double lx = g.Lp / 2, ly = g.Bp / 2, ext = lx + 25, t = v.Text, from = -(g.BeamEndDistance ?? ext);
 
         v.Rect(-lx, -ly, lx, ly, Tone.Plate, Ink(bad, CapPlatePart.Plate));
         // Weld around the column, then the column itself (both under the plate).
@@ -30,11 +30,12 @@ public static class CapPlateViews
         // Beam above: flange edges, web, stiffeners.
         foreach (int s in new[] { -1, 1 })
         {
-            v.Line(-ext, s * b.B / 2, ext, s * b.B / 2, Ink(bad, CapPlatePart.Beam));
-            v.Line(-ext, s * b.Tw / 2, ext, s * b.Tw / 2, Stroke.Hidden);
+            v.Line(from, s * b.B / 2, ext, s * b.B / 2, Ink(bad, CapPlatePart.Beam));
+            v.Line(from, s * b.Tw / 2, ext, s * b.Tw / 2, Stroke.Hidden);
             if (g.Stiffeners is { } st)
                 v.Rect(-st.Ts / 2, s * b.Tw / 2, st.Ts / 2, s * (b.Tw / 2 + st.Bs), StiffTone(bad), Ink(bad, CapPlatePart.Stiffeners));
         }
+        if (g.IsBeamEnd) v.Line(from, -b.B / 2, from, b.B / 2, Ink(bad, CapPlatePart.Beam));
         foreach (var (x, y) in Bolts(g))
         {
             v.Add(new Circle(new Pt(x, y), g.Bolt.D0 / 2, Tone.None, Ink(bad, CapPlatePart.Bolts)));
@@ -43,7 +44,7 @@ public static class CapPlateViews
             v.Line(x, y - g.Bolt.D0, x, y + g.Bolt.D0, Stroke.Centre);
         }
 
-        double low = -Math.Max(ly, b.B / 2), left = -ext;
+        double low = -Math.Max(ly, b.B / 2), left = Math.Min(-ext, from);
         v.DimH(-lx, -g.P / 2, low - 2 * t, low, $"{g.E1:0.#}");
         v.DimH(-g.P / 2, g.P / 2, low - 2 * t, low, $"p = {g.P:0.#}");
         v.DimH(g.P / 2, lx, low - 2 * t, low, $"{g.E1:0.#}");
@@ -64,19 +65,25 @@ public static class CapPlateViews
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         var v = new ViewBuilder();
-        double half = Math.Max(g.Lp, c.H) / 2 + 60, leg = g.ColumnWeldThroat * Math.Sqrt(2), t = v.Text;
+        double half = Math.Max(g.Lp, c.H) / 2 + 60, leg = g.ColumnWeldThroat * Math.Sqrt(2), t = v.Text, from = -(g.BeamEndDistance ?? half);
 
         v.Rect(-c.H / 2, -g.Tp - ColumnShown, c.H / 2, -g.Tp, Tone.Column);
-        v.Rect(-half, 0, half, b.H, Tone.Beam, Ink(bad, CapPlatePart.Beam));
-        v.Line(-half, b.Tf, half, b.Tf, Ink(bad, CapPlatePart.Beam));
-        v.Line(-half, b.H - b.Tf, half, b.H - b.Tf, Ink(bad, CapPlatePart.Beam));
+        v.Rect(from, 0, half, b.H, Tone.Beam, Ink(bad, CapPlatePart.Beam));
+        v.Line(from, b.Tf, half, b.Tf, Ink(bad, CapPlatePart.Beam));
+        v.Line(from, b.H - b.Tf, half, b.H - b.Tf, Ink(bad, CapPlatePart.Beam));
         if (g.Stiffeners is { } st)
             v.Rect(-st.Ts / 2, b.Tf, st.Ts / 2, b.H - b.Tf, StiffTone(bad), Ink(bad, CapPlatePart.Stiffeners));
         v.Rect(-g.Lp / 2, -g.Tp, g.Lp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
         Welds(v, c.H, g.Tp, leg, bad);
         foreach (int s in new[] { -1, 1 }) Bolt(v, s * g.P / 2, g, b.Tf, bad);
 
-        v.DimV(0, b.H, -half - 1.5 * t, -half, $"{b.Name}");
+        double left = Math.Min(from, -g.Lp / 2);
+        v.DimV(0, b.H, left - 1.5 * t, left, $"{b.Name}");
+        if (g.IsBeamEnd)
+        {
+            v.DimH(from, 0, b.H + 1.5 * t, b.H, $"{-from:0.#}");
+            v.Line(0, -g.Tp - ColumnShown, 0, b.H + 8, Stroke.Centre);
+        }
         v.DimH(-c.H / 2, c.H / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"{c.H:0.#}");
         double tx = half + 1.5 * t;
         if (g.Stiffeners is { } s2)

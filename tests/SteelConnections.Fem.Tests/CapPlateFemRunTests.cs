@@ -41,6 +41,21 @@ public class CapPlateFemRunTests
         Assert.InRange(Math.Abs(my) / 6661.4e3, 0.99, 1.01);
     }
 
+    [Fact]
+    public void A_beam_end_is_free_on_one_side()
+    {
+        var m = CapPlateMesher.Build(Members, Geometry with { BeamEndDistance = 105 }, new(15, 380, 200)).Mesh;
+        Assert.False(m.Ends.ContainsKey("BEAM_NEG"));
+        Assert.Equal(-105, m.InSet("WEB").SelectMany(e => e.Nodes).Min(n => m.Nodes[n].X), 3);
+        Assert.Equal(-105, m.InSet("PLATE").SelectMany(e => e.Nodes).Min(n => m.Nodes[n].X), 3);
+        var l = CapPlateFemLoads.From("end", new BarCut(true, X, Y, Z, new[] { 0, 0, 141.6e3, 0, 0, 0 }, new[] { 0, 0, 100e3, 0, 45.9e6, 0 }), null,
+            new BarCut(false, Z, Y, new Vec3(-1, 0, 0), new[] { 141.6e3, 0, 0, 0, 0, 0 }, new[] { 141.6e3, 0, 0, 0, 0, 0 }));
+        Assert.Null(l.Case.LineNeg);
+        Assert.Equal(-l.Column.Fz, l.Case.BeamPos.Fz + l.Case.LinePos!.Fz, 0);
+        Assert.NotEmpty(CalculixDeck.Write(CapPlateMesher.Build(Members, Geometry with { BeamEndDistance = 105 }, new(15, 380, 200)),
+            new FemMaterials(SteelGrade.S355, 10, SteelGrade.S355, 10, SteelGrade.S355, 12.5), l.Case, 0));
+    }
+
     /// <summary>Loads without the large column force, to see the prying: 22.2 kN per bolt from uplift or from the column moment.</summary>
     private static CapPlateFemLoads Loads(string? name) => name switch
     {

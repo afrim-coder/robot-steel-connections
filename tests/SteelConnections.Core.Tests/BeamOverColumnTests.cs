@@ -68,11 +68,11 @@ public class BeamOverColumnTests
     [Fact]
     public void Rejects_other_joints_with_a_reason()
     {
-        Check(new[] { Column, Left }, "two beam parts");
+        Check(new[] { Column }, "expected one beam");
         Check(new[] { Left, Right }, "one column");
         Check(new[] { Bar(11, true, 0, 0, 1, Shs, -1, 0, 0), Left, Right }, "above the node");
-        Check(new[] { Column, Left, Bar(21, true, 1, 0, 0, Hea200, 0, 1, 1) }, "one line");
-        Check(new[] { Column, Left, Bar(21, true, 0, 1, 0, Hea200, 0, 1, 1) }, "one line");
+        Check(new[] { Column, Left, Bar(21, true, 1, 0, 0, Hea200, 0, 1, 1) }, "at an angle");
+        Check(new[] { Column, Left, Bar(21, true, 0, 1, 0, Hea200, 0, 1, 1) }, "same side");
         Check(new[] { Column, Left, Bar(21, true, 0, -1, 0, Hea200 with { Name = "HEA 220", H = 210 }, 0, 1, 1) }, "same I-section");
 
         static void Check(JointMember[] m, string expected)

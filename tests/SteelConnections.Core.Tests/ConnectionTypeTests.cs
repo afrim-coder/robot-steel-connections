@@ -2,6 +2,7 @@ using System.Linq;
 using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.BasePlate;
+using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using Xunit;
@@ -23,29 +24,47 @@ public class ConnectionTypeTests
         Bar(11, false, 0, 0, -1, Shs, -488.430, 0, -2.220, -6.661, 0, cases), Bar(20, false, 0, 1, 0, Hea200, 1.886, 0, -210.223, -175.808, 0, cases),
         Bar(21, true, 0, -1, 0, Hea200, -0.335, 0, 278.207, -182.469, 0, cases),
     });
+    internal static JointInfo Node14() => new(14, new[] { Bar(7, false, 0, 0, -1, Shs, -141.6, 0, -0.5, -1.4), Bar(15, true, 0, -1, 0, Hea200, -0.5, 0, 141.6, -1.4) });
     internal static JointInfo Node21() => new(21, new[] { Bar(11, true, 0, 0, 1, Shs, -489.8, 0.4, -2.2, 0) }, "Pinned");
 
     [Fact]
     public void Finds_the_type_for_each_joint()
     {
         Assert.Equal("Cap plate", Fits(Node22()));
+        Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air
         static string Fits(JointInfo j) => string.Join(", ", ConnectionTypes.All.Where(t => t.TryCreate(j, out _) != null).Select(t => t.Name));
     }
 
     [Fact]
+    public void A_beam_end_gets_an_end_distance_and_a_corner_is_refused()
+    {
+        var c = ConnectionTypes.All[0].TryCreate(Node14(), out _)!;
+        Assert.Empty(c.Warnings);   // the beam shear equals the column force
+        Assert.Contains("beam end", c.Title);
+        var g = (CapPlateGeometry)c.Design(NationalAnnex.Netherlands).Geometry;
+        Assert.Equal(105, g.BeamEndDistance);
+        Assert.Null(((CapPlateGeometry)ConnectionTypes.All[0].TryCreate(Node22(), out _)!.Design(NationalAnnex.Netherlands).Geometry).BeamEndDistance);
+
+        var corner = Node14() with { Members = Node14().Members.Append(Bar(18, true, 1, 0, 0, Hea200, 0, 0, 100, 0)).ToArray() };
+        Assert.Null(ConnectionTypes.All[0].TryCreate(corner, out string why));
+        Assert.Contains("angle", why);
+    }
+
+    [Fact]
     public void Every_refusal_says_why() =>
-        Assert.All(ConnectionTypes.All.SelectMany(t => new[] { Node21() with { Support = null }, Node22() with { Members = Node22().Members.Take(2).ToArray() } }
+        Assert.All(ConnectionTypes.All.SelectMany(t => new[] { Node21() with { Support = null }, Node22() with { Members = Node22().Members.Take(1).ToArray() } }
             .Select(j => (Found: t.TryCreate(j, out string why), Why: why))), r => { Assert.Null(r.Found); Assert.NotEqual("", r.Why); });
 
     /// <summary>What the ribbon shows must give back exactly the same connection.</summary>
     [Theory]
     [InlineData(22)]
     [InlineData(21)]
+    [InlineData(14)]
     public void Ribbon_values_give_the_same_geometry(int node)
     {
-        var c = ConnectionTypes.All.Select(t => t.TryCreate(node == 22 ? Node22() : Node21(), out _)).First(x => x != null)!;
+        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), _ => Node21() }, out _)).First(x => x != null)!;
         var d = c.Design(NationalAnnex.Netherlands);
         var fields = c.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(d.Geometry, c.Geometry(fields));

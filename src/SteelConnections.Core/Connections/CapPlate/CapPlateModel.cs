@@ -31,7 +31,8 @@ public sealed record CapPlateGeometry(
         $"Cap plate {Lp:0}×{Bp:0}×{Tp:0} {PlateSteel}, 4 × {Bolt} {BoltGrade} (p = {P:0}, g = {G:0}), " +
         $"column weld a = {ColumnWeldThroat:0}" +
         (Stiffeners is { } s ? $", web stiffeners 2 × {s.Bs:0}×{s.Ts:0}, stiffener welds a = {StiffenerWeldThroat:0}" : ", no web stiffeners") +
-        (ContactBearing ? ", column end in full contact" : "");
+        (ContactBearing ? ", column end in full contact" : "") +
+        (BeamEndDistance is { } e ? $", beam end {e:0} mm from the column centre" : "");
 }
 
 public sealed record CapPlateMembers(

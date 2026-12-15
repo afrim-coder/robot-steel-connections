@@ -91,7 +91,7 @@ public static class CalculixDeck
         sb.AppendLine("10, 20, 9, 40, 20, 4, , 10, ,");
         sb.AppendLine("0.25, 0.5, 0.75, 0.85, , , 1.5,");
         sb.AppendLine("*CLOAD");
-        WriteEndLoad(sb, m, "BEAM_NEG", load.BeamNeg, load.LoadFactor);
+        if (m.Ends.ContainsKey("BEAM_NEG")) WriteEndLoad(sb, m, "BEAM_NEG", load.BeamNeg, load.LoadFactor);
         WriteEndLoad(sb, m, "BEAM_POS", load.BeamPos, load.LoadFactor);
         WriteLineLoad(sb, m, load.LineNeg, -1, load.LoadFactor);
         WriteLineLoad(sb, m, load.LinePos, 1, load.LoadFactor);

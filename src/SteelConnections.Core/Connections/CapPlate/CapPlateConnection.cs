@@ -30,14 +30,15 @@ public sealed class CapPlateCase : ConnectionCase
     public BeamOverColumn Joint { get; }
     public CapPlateInput Input { get; }
 
-    public override string Title => "Cap plate under a continuous beam";
+    public override string Title => IsBeamEnd ? "Cap plate under a beam end" : "Cap plate under a continuous beam";
+    private bool IsBeamEnd => Joint.BeamB is null;
     public override string Describe()
     {
-        string text = $"{MemberText.Of(Joint.BeamA.Section)} running over column {Joint.Column.Bar}, {MemberText.Of(Joint.Column.Section)}.";
+        string text = $"{MemberText.Of(Joint.BeamA.Section)} {(IsBeamEnd ? "ending on" : "running over")} column {Joint.Column.Bar}, {MemberText.Of(Joint.Column.Section)}.";
         var worst = Joint.Forces.OrderByDescending(f => f.ColumnCompression).FirstOrDefault();
         return worst is null ? text : text + Environment.NewLine + $"Largest column force: {K(worst.ColumnCompression)} kN compression ({worst.CaseName}).";
     }
-    public override string Bars => "beam " + string.Join(", ", new[] { Joint.BeamA.Bar, Joint.BeamB.Bar }.Distinct()) + "; column " + Joint.Column.Bar;
+    public override string Bars => "beam " + string.Join(", ", new[] { Joint.BeamA, Joint.BeamB }.OfType<JointMember>().Select(m => m.Bar).Distinct()) + "; column " + Joint.Column.Bar;
     public override IReadOnlyList<string> CaseNames => Input.Forces.Select(f => f.CaseName).ToList();
     public override IReadOnlyList<string> Warnings => Joint.Warnings;
     public override ForceTable Forces => new(
@@ -45,9 +46,15 @@ public sealed class CapPlateCase : ConnectionCase
         new[] { "Combination", "Column N (kN)", "V in plane (kN)", "V across (kN)", "M in plane (kNm)", "M across (kNm)", "Beam M (kNm)", "Beam V (kN)" },
         Input.Forces.Select(x => (IReadOnlyList<string>)new[] { x.CaseName, K(x.NColumn), K(x.Vx), K(x.Vy), M(x.MAboutY), M(x.MAboutX), M(x.MBeam), K(x.VBeam) }).ToList());
 
-    public override ConnectionDesign Design(NationalAnnex na) => new CapPlateResult(this, CapPlateDesigner.Design(Input.Members, Input.Forces, na));
+    public override ConnectionDesign Design(NationalAnnex na) => new CapPlateResult(this, CapPlateDesigner.Design(Input.Members, Input.Forces, na,
+        beamEndDistance: IsBeamEnd ? AssumedEnd : null));
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new CapPlateResult(this, CapPlateDesigner.Verify(Input.Members, (CapPlateGeometry)geometry, Input.Forces, na));
+
+    /// <summary>
+    /// Column centre to beam end, mm. Robot only has the bar's axis, so this is assumed: just past the bolts beside the column.
+    /// </summary>
+    private double AssumedEnd => Math.Ceiling((Input.Members.Column.H / 2 + 1.5 * 18 + 25) / 5) * 5;
 
     /// <summary>Corner cut of the stiffeners, clear of the beam's root radius.</summary>
     private double Snipe => Math.Ceiling((Input.Members.Beam.R + 5) / 5) * 5;
@@ -56,7 +63,7 @@ public sealed class CapPlateCase : ConnectionCase
     {
         var (g, b) = ((CapPlateGeometry)geometry, Input.Members.Beam);
         const string bolts = "Bolts (4), mm", plate = "Cap plate, mm", weld = "Column weld, mm", stiff = "Beam stiffeners, mm";
-        return new[]
+        var fields = new List<InputField>
         {
             FieldOf.Bolt(bolts, "bolt", "Size", g.Bolt), FieldOf.BoltClass(bolts, "boltGrade", "Grade", g.BoltGrade),
             FieldOf.Text(bolts, "p along beam, g across"),
@@ -69,6 +76,10 @@ public sealed class CapPlateCase : ConnectionCase
             FieldOf.Number(stiff, "ts", "Thickness", g.Stiffeners?.Ts ?? 10, 4, 60, 1, "stiff"),
             FieldOf.Number(stiff, "as", "Weld a", g.StiffenerWeldThroat, 3, 20, 1, "stiff"),
         };
+        const string end = "Beam end, mm";
+        if (g.BeamEndDistance is { } e)
+            fields.AddRange(new[] { FieldOf.Number(end, "end", "Past centre", e, 20, 2000, 5), FieldOf.Text(end, "from column centre,"), FieldOf.Text(end, "assumed: not in Robot") });
+        return fields;
     }
 
     public override IConnectionGeometry Geometry(IReadOnlyDictionary<string, object> v)
@@ -76,7 +87,8 @@ public sealed class CapPlateCase : ConnectionCase
         double N(string key) => (double)v[key];
         return new CapPlateGeometry(N("tp"), N("lp"), N("bp"), FieldOf.Steel(v["steel"]),
             BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), N("p"), N("g"), N("a"),
-            (bool)v["stiff"] ? new BearingStiffenerPair(N("bs"), N("ts"), Snipe) : null, N("as"), (bool)v["contact"]);
+            (bool)v["stiff"] ? new BearingStiffenerPair(N("bs"), N("ts"), Snipe) : null, N("as"), (bool)v["contact"],
+            v.ContainsKey("end") ? N("end") : null);
     }
 }
 
@@ -112,7 +124,7 @@ public sealed class CapPlateResult : ConnectionDesign
         "Buckling of the column is not checked.",
         "Lateral torsional buckling of the beam is not checked.",
         "The beam is only checked in bending with shear at this column, not along its length.",
-    };
+    }.Concat(Design.Geometry.IsBeamEnd ? new[] { "The distance from the column centre to the beam end is not in the Robot model. Check it against the drawings." } : new string[0]).ToList();
 
     public override IReadOnlyList<(string Name, string Text)> Inputs
     {
@@ -129,7 +141,7 @@ public sealed class CapPlateResult : ConnectionDesign
                 ("Column weld", $"Fillet weld all round, throat a = {g.ColumnWeldThroat:0.#} mm." + (g.ContactBearing ? " Column end machined: compression goes through contact." : "")),
                 ("Beam stiffeners", g.Stiffeners is { } st
                     ? $"One each side of the web: {st.Bs:0.#} × {st.Ts:0.#} mm, {g.PlateSteel}, corner cut {st.Snipe:0.#} mm, fillet welds to the web a = {g.StiffenerWeldThroat:0.#} mm" : "None"),
-            };
+            }.Concat(g.BeamEndDistance is { } e ? new[] { ("Beam end", $"{e:0.#} mm past the column centre") } : new (string, string)[0]).ToList();
         }
     }
 
