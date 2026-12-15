@@ -9,7 +9,7 @@ namespace SteelConnections.RobotAddIn;
 /// Entry point Robot loads from the Add-ins menu. Register with:
 ///   regasm /codebase SteelConnections.RobotAddIn.dll   (64-bit regasm, as admin)
 /// then Robot ▸ Add-ins ▸ Add-in Manager ▸ Add "SteelConnections.RobotAddIn".
-/// TODO(verify on Robot 2027): signatures against the installed Interop.RobotOM.
+/// Signatures checked against Interop.RobotOM from Robot 2027 (40.0.0.12707); loading in Robot not yet tested.
 /// </summary>
 [ComVisible(true)]
 [Guid("4E7A3C21-9B5D-4F0E-A1C3-5D2B7E9F1A01")]

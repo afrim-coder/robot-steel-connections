@@ -69,7 +69,8 @@ public sealed class RobotModelReader
         foreach (var (num, name) in UlsCombinations())
         {
             var d = forces.Value(bar.BarNumber, num, pos);
-            yield return new ForceSet($"{num}: {name}", d.FX, d.FY, d.FZ, d.MX * 1e3, d.MY * 1e3, d.MZ * 1e3);
+            // Robot reports FX positive in compression; ForceSet.N is positive in tension.
+            yield return new ForceSet($"{num}: {name}", -d.FX, d.FY, d.FZ, d.MX * 1e3, d.MY * 1e3, d.MZ * 1e3);
         }
     }
 
