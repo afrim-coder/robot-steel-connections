@@ -129,13 +129,12 @@ public sealed class RobotModelReader
                 rows.Add(new NodeReport.Row(b.BarNumber, b.Passes ? b.NodeIsStart ? "passes, after" : "passes, before" : b.NodeIsStart ? "start" : "end", b.Section, b.Material, f));
             members.Add(Member(node, b, forces));
         }
-        var joint = BeamOverColumn.TryCreate(members, out string reason);
-        if (joint != null) warnings.AddRange(joint.Warnings);
-        var input = joint is null ? null : CapPlateInput.TryCreate(joint, out reason);
-        return new NodeReport(node, rows, warnings, joint, reason, input)
+        var support = (IRobotNode)Structure.Nodes.Get(node);
+        string? supportName = support.HasLabel(IRobotLabelType.I_LT_SUPPORT) != 0 ? support.GetLabelName(IRobotLabelType.I_LT_SUPPORT) : null;
+        return new NodeReport(node, rows, warnings, new JointInfo(node, members, supportName))
         {
-            ReadCuts = joint is null ? null : (name, beam, column) => FemLoads(joint, name, beam, column),
-            BarLengths = joint is null ? (0, 0) : (Math.Min(Length(joint.BeamA), Length(joint.BeamB)), Length(joint.Column)),
+            ReadCuts = FemLoads,
+            BarLengths = j => (Math.Min(Length(j.BeamA), Length(j.BeamB)), Length(j.Column)),
             ProjectName = _robot.Project.Name, ModelFile = _robot.Project.FileName, RobotVersion = _robot.ProgramVersion,
         };
     }

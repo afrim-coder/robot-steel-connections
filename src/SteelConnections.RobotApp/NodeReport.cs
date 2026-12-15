@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using SteelConnections.Core.Codes;
+using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
@@ -15,64 +16,91 @@ using SteelConnections.Reporting;
 
 namespace SteelConnections.RobotApp;
 
-/// <summary>What the reader found at one node, or the reason there is nothing to show.</summary>
+/// <summary>What the reader found at one node, the connection designed for it, or the reason there is nothing to show.</summary>
 public sealed class NodeReport
 {
     public sealed record Row(int Bar, string End, string Section, string Material, ForceSet Forces);
 
+    private static readonly NationalAnnex Annex = NationalAnnex.Netherlands;
+    private readonly IReadOnlyList<string> _modelWarnings;
+    private readonly IReadOnlyList<(string Type, string Why)> _refused;
+
     public int? Node { get; }
     public IReadOnlyList<Row> Rows { get; }
-    public IReadOnlyList<string> Warnings { get; }
+    /// <summary>The connection types that fit this joint. The first is proposed.</summary>
+    public IReadOnlyList<ConnectionCase> Cases { get; }
+    /// <summary>Design shown: the proposal, or the user's own version of it. Null if no type fits.</summary>
+    public ConnectionDesign? Design { get; private set; }
+    /// <summary>What the program proposed for the type on screen.</summary>
+    public ConnectionDesign? Proposed { get; private set; }
 
-    /// <summary>The recognised connection, or null.</summary>
-    public BeamOverColumn? Joint { get; }
-    /// <summary>Design shown: the proposal, or the user's own version of it.</summary>
-    public CapPlateDesign? Design { get; private set; }
-    /// <summary>What the program proposed, and the forces it used.</summary>
-    public CapPlateDesign? Proposed { get; }
-    private readonly CapPlateInput? _input;
-
-    /// <summary>Checks the user's geometry against the same forces.</summary>
-    public void Check(CapPlateGeometry geometry)
+    public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, JointInfo? joint = null)
     {
+        Node = node; Rows = rows; _modelWarnings = warnings;
+        var (cases, refused) = (new List<ConnectionCase>(), new List<(string, string)>());
+        if (joint != null)
+            foreach (var type in ConnectionTypes.All)
+                if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else refused.Add((type.Name, why));
+        Cases = cases; _refused = refused;
+        if (cases.Count > 0) Choose(cases[0]);
+    }
+
+    public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
+
+    /// <summary>Designs the joint as this connection type.</summary>
+    public void Choose(ConnectionCase c) { Design = Proposed = c.Design(Annex); Fem = null; }
+
+    /// <summary>Checks the user's own sizes against the same forces.</summary>
+    public void Check(IReadOnlyDictionary<string, object> values)
+    {
+        if (Design is null) return;
         Fem = null;
-        if (_input != null) Design = CapPlateDesigner.Verify(_input.Members, geometry, _input.Forces, NationalAnnex.Netherlands);
+        Design = Design.Case.Verify(Design.Case.Geometry(values), Annex);
     }
     public void ResetDesign() { Design = Proposed; Fem = null; }
+    private bool Edited => Design != null && !Equals(Design.Geometry, Proposed?.Geometry);
+
+    public IEnumerable<string> Warnings => _modelWarnings.Concat(Design?.Case.Warnings ?? new string[0]).Concat(Design?.Warnings ?? new string[0]);
+    public IEnumerable<string> CaseNames => Design?.Case.CaseNames ?? new string[0];
+    public string GoverningCase => Design?.Critical?.GoverningCombination ?? CaseNames.FirstOrDefault() ?? "";
+
+    // ---- FEM: cap plates only for now
 
     /// <summary>FEM result of the design on screen, or null.</summary>
     public CapPlateFemResult? Fem { get; set; }
-    /// <summary>Reads the bar forces at the FEM model's cuts: combination, beam half length and column length in mm.</summary>
-    public Func<string, double, double, CapPlateFemLoads>? ReadCuts { get; set; }
+    public bool CanRunFem => Design is CapPlateResult;
+    /// <summary>Reads the bar forces at the FEM model's cuts: joint, combination, beam half length and column length in mm.</summary>
+    public Func<BeamOverColumn, string, double, double, CapPlateFemLoads>? ReadCuts { get; set; }
     /// <summary>Lengths of the shorter beam part and the column, mm.</summary>
-    public (double Beam, double Column) BarLengths { get; set; }
-    public IEnumerable<string> CaseNames => _input?.Forces.Select(f => f.CaseName) ?? new string[0];
-    public string GoverningCase => Design?.CriticalConnectionCheck?.GoverningCombination ?? CaseNames.FirstOrDefault() ?? "";
+    public Func<BeamOverColumn, (double Beam, double Column)>? BarLengths { get; set; }
 
     /// <summary>Reads the loads from Robot and returns the calculation, which can run on another thread.</summary>
     public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName)
     {
-        if (Design is null || ReadCuts is null) throw new InvalidOperationException("There is no connection to calculate.");
+        if (Design is not CapPlateResult { Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
+            throw new InvalidOperationException("There is no FEM for this connection.");
         string ccx = CalculixRunner.DefaultPath;
         if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
-        var (members, geometry, annex) = (Design.Members, Design.Geometry, Design.Annex);
-        var size = CapPlateFem.Size(members, geometry, BarLengths.Beam, BarLengths.Column);
-        var loads = ReadCuts(caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(members, geometry, size));
+        var lengths = BarLengths(joint);
+        var size = CapPlateFem.Size(d.Members, d.Geometry, lengths.Beam, lengths.Column);
+        var loads = ReadCuts(joint, caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(d.Members, d.Geometry, size));
         return (progress, cancel) =>
         {
             string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SteelConnections", "fem-" + Guid.NewGuid().ToString("N"));
-            try { return CapPlateFem.Run(members, geometry, size, loads, annex, ccx, dir, progress, cancel); }
+            try { return CapPlateFem.Run(d.Members, d.Geometry, size, loads, d.Annex, ccx, dir, progress, cancel); }
             finally { try { System.IO.Directory.Delete(dir, true); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } }
         };
     }
 
-    public string FemText() => Fem is null
-        ? Design is null ? "" : "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
+    public string FemText() => Design is null ? ""
+        : !CanRunFem ? $"There is no FEM for this type yet ({Design.Case.Type.Name.ToLowerInvariant()}). Only cap plates have it."
+        : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
         : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
           + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";
 
-    public IEnumerable<(string[] Cells, bool Passes)> FemRows() => Fem is null ? Enumerable.Empty<(string[], bool)>() : CapPlateReport.FemRows(Fem);
-    private bool Edited => Design?.Geometry != Proposed?.Geometry;
+    public IEnumerable<(string[] Cells, bool Passes)> FemRows() => Fem is null ? Enumerable.Empty<(string[], bool)>() : ConnectionReport.FemRows(Fem);
+
+    // ---- PDF
 
     /// <summary>Project data for the PDF, read together with the forces.</summary>
     public string ProjectName { get; set; } = "";
@@ -82,70 +110,49 @@ public sealed class NodeReport
     /// <summary>Writes the PDF report of the design on screen.</summary>
     public void ExportPdf(string path)
     {
-        if (Design is null || _input is null || Joint is null || Node is null) throw new InvalidOperationException("There is no connection design to export.");
+        if (Design is null || Node is null) throw new InvalidOperationException("There is no connection design to export.");
         var version = typeof(NodeReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
         int plus = version.IndexOf('+');   // version+git commit
         if (plus >= 0) version = version.Substring(0, plus) + ", commit " + version.Substring(plus + 1, Math.Min(7, version.Length - plus - 1));
-        CapPlateReport.Save(path, Design, _input.Forces, new ReportInfo(ProjectName, ModelFile, Node.Value,
-            $"{Joint.BeamA.Bar}, {Joint.BeamB.Bar}", Joint.Column.Bar, DateTime.Now, RobotVersion, version, Environment.UserName, Edited, Warnings), Fem);
+        ConnectionReport.Save(path, Design, new ReportInfo(ProjectName, ModelFile, Node.Value, DateTime.Now, RobotVersion, version,
+            Environment.UserName, Edited, Warnings.ToList()), Fem);
     }
 
     public string PdfFileName()
     {
-        string name = $"{ProjectName} - node {Node} - cap plate.pdf";
+        string name = $"{ProjectName} - node {Node} - {Design?.Case.Type.Name.ToLowerInvariant()}.pdf";
         foreach (char c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         return name;
     }
-    private readonly string _noJointReason;
 
-    /// <summary>Shown with every design, so nobody takes it for a complete one.</summary>
-    public const string NotIncluded =
-        "Preliminary: have an engineer check it. Not checked: lateral buckling of the beam and buckling of the column.";
-
-    public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, BeamOverColumn? joint = null,
-        string noJointReason = "", CapPlateInput? input = null)
-    { Node = node; Rows = rows; Warnings = warnings; Joint = joint; _noJointReason = noJointReason; _input = input;
-        if (input != null) Design = Proposed = CapPlateDesigner.Design(input.Members, input.Forces, NationalAnnex.Netherlands);
-    }
+    // ---- text
 
     /// <summary>One or two lines saying what connection this is.</summary>
     public string JointText()
     {
-        if (Joint is null)
-            return _noJointReason == "" ? "" : "Connection type not supported yet: " + _noJointReason + ".";
-        if (Design is null) return $"Beam over column found, but it can't be designed yet: {_noJointReason}.";
-        var worst = Joint.Forces.OrderByDescending(f => f.ColumnCompression).FirstOrDefault();
-        string text = $"Connection: {Size(Joint.BeamA.Section)} running over column {Joint.Column.Bar}, {Size(Joint.Column.Section)}. Type: cap plate.";
-        return worst is null ? text : text + System.Environment.NewLine +
-            $"Largest column force: {worst.ColumnCompression / 1e3:0.0} kN compression ({worst.CaseName}).";
+        if (Design != null) return Design.Case.Title + ". " + Design.Case.Describe();
+        return _refused.Count == 0 ? "" : "No connection type fits this joint yet." + Environment.NewLine
+            + string.Join(Environment.NewLine, _refused.Select(r => $"{r.Type}: {r.Why}."));
     }
 
     /// <summary>Proposed connection and overall result.</summary>
     public string DesignText()
     {
         if (Design is null) return "";
-        var c = Design.CriticalConnectionCheck;
-        return (Design.ConnectionPasses ? "CONNECTION PASSES" : !Edited ? "CONNECTION FAILS: no passing design found, closest one shown" : "CONNECTION FAILS")
+        var c = Design.Critical;
+        var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x))).Where(x => !x.Passes).Select(x => x.Name).ToList();
+        return (failed.Count == 0 ? "CONNECTION PASSES" : "CONNECTION FAILS" + (Edited ? "" : ", no passing design found, closest one shown")
+                + ": " + failed[0] + (failed.Count > 1 ? $" and {failed.Count - 1} more" : ""))
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
-            + System.Environment.NewLine + (!Edited ? "Proposed: " : "Your version: ") + Design.Geometry.Describe()
-            + (Design.Geometry.Stiffeners is null ? "" : $", stiffener welds a = {Design.Geometry.StiffenerWeldThroat:0}") + "."
-            + System.Environment.NewLine + Design.Annex.Name + " annex. " + NotIncluded;
+            + Environment.NewLine + (!Edited ? "Proposed: " : "Your version: ") + Design.Geometry.Describe() + "."
+            + Environment.NewLine + Design.Annex.Name + " annex. Preliminary: have an engineer check it. " + Design.NotChecked;
     }
 
-    /// <summary>The beam itself is overloaded: separate from the connection result.</summary>
-    public string BeamWarning()
-    {
-        if (Design is null || Design.BeamMemberPasses) return "";
-        var c = Design.Outcome.Governing.First(CapPlateDesign.IsMemberCheck);
-        return $"THE BEAM ITSELF IS TOO SMALL at this column: {c.Ed / 1e6:0.0} kNm against {c.Rd / 1e6:0.0} kNm ({c.Utilization:P0}). " +
-               "No connection can fix this. Change the beam or the loads first.";
-    }
-
-    /// <summary>All checks as text cells: name, Ed, Rd, unit, utilization, result, combination, clause, calculation.</summary>
+    /// <summary>All checks as text cells: name, utilization, result, Ed, Rd, unit, combination, clause, calculation.</summary>
     public IEnumerable<(string[] Cells, bool Passes)> CheckRows()
     {
         if (Design is null) yield break;
-        foreach (var c in Design.Outcome.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing).OrderBy(c => c.Passes))
+        foreach (var c in Design.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing).OrderBy(c => c.Passes))
         {
             var (ed, rd, unit) = CheckFormat.Values(c);
             yield return (new[] { c.Name, c.Utilization.ToString("0.00"), c.Passes ? "OK" : "FAILS", ed, rd, unit,
@@ -155,10 +162,6 @@ public sealed class NodeReport
 
     public static readonly string[] CheckColumns = { "Check", "Utilization", "Result", "Design value", "Resistance", "Unit", "Combination", "Clause", "Calculation" };
 
-    private static string Size(SectionSize s) => $"{s.Name} (h {s.H:0.#}, b {s.B:0.#}, tw {s.Tw:0.#}, tf {s.Tf:0.#}, r {s.R:0.#} mm)";
-
-    public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
-
     public string ToText()
     {
         var sb = new StringBuilder();
@@ -167,7 +170,7 @@ public sealed class NodeReport
         if (JointText() != "") sb.AppendLine(JointText());
         if (Design != null)
         {
-            if (BeamWarning() != "") sb.AppendLine("! " + BeamWarning());
+            if (Design.MemberWarning != "") sb.AppendLine("! " + Design.MemberWarning);
             sb.AppendLine(DesignText());
             sb.AppendLine(string.Join("\t", CheckColumns));
             foreach (var (cells, _) in CheckRows()) sb.AppendLine(string.Join("\t", cells));

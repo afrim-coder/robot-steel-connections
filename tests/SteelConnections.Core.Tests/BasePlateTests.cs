@@ -30,7 +30,7 @@ public class BasePlateTests
         // c = 20·√(355/(3·8.889)) = 72.98 mm → outer = min(100+146, 220) = 220; inner = max(0, 75 − 146) = 0
         // Aeff = 220² = 48 400 mm² → Nc,Rd = 430.2 kN
         var r = BasePlateChecks.Run(Shs100, g, Node21, NL).Single(c => c.Name.StartsWith("Base plate in compression"));
-        Assert.Equal(430.2e3, r.Rd, 200);
+        Assert.Equal(430.2e3, r.Rd, 200.0);
         Assert.False(r.Passes); // 489.8 > 430.2
     }
 

@@ -47,7 +47,9 @@ The last run is logged in `%LOCALAPPDATA%\SteelConnections\last-run.log`.
 - [x] Bolt shear, tension, bearing, punching, interaction; fillet welds (simplified and directional)
 - [x] Governing combination per check
 - [x] Add-in skeleton and model reader (manual ULS combinations)
-- [ ] Code combinations, end plate connection (component method), PDF report
+- [x] PDF report, window with drawings, FEM for cap plates (CalculiX)
+- [x] Connection types found from the selected node: cap plate under a continuous beam, pinned column base plate
+- [ ] Other connection types, code combinations
 
 ## FEM calculation
 

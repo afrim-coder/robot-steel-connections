@@ -8,7 +8,7 @@ using MigraDoc.Rendering;
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
 using PdfSharp.Pdf;
-using SteelConnections.Core.Connections.CapPlate;
+using SteelConnections.Core.Connections;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Reporting;
 using SteelConnections.Fem;
@@ -18,36 +18,32 @@ namespace SteelConnections.Reporting;
 /// <summary>Project data printed in the report.</summary>
 /// <param name="EditedByUser">True if the geometry is the user's own version, not the program's proposal.</param>
 /// <param name="Warnings">Warnings from reading the model, e.g. results out of date.</param>
-public sealed record ReportInfo(string Project, string ModelFile, int Node, string BeamBars, int ColumnBar, DateTime Date,
+public sealed record ReportInfo(string Project, string ModelFile, int Node, DateTime Date,
     string RobotVersion, string PluginVersion, string PreparedBy, bool EditedByUser, IReadOnlyList<string> Warnings);
 
-/// <summary>Full PDF calculation report for a cap plate connection.</summary>
-public static class CapPlateReport
+/// <summary>Full PDF calculation report, the same for every connection type.</summary>
+public static class ConnectionReport
 {
     private static readonly Color Red = Color.FromRgb(185, 25, 25), Green = Color.FromRgb(20, 110, 50), Grey = Color.FromRgb(235, 238, 242);
 
-    /// <summary>What this calculation does not cover. Also the place to add a new limitation.</summary>
+    /// <summary>What no calculation covers. Each connection type adds its own limits.</summary>
     public static readonly string[] Limitations =
     {
         "Preliminary: an engineer must check this design before it is used for fabrication or construction.",
         "The Netherlands National Annex values must still be verified against the current official text.",
         "Only the manual ULS combinations in the Robot model are used. Robot's automatic code combinations are not read.",
-        "Buckling of the column is not checked.",
-        "Lateral torsional buckling of the beam is not checked.",
-        "The beam is only checked in bending with shear at this column, not along its length.",
     };
 
-    public static void Save(string path, CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info,
-        CapPlateFemResult? fem = null)
+    public static void Save(string path, ConnectionDesign d, ReportInfo info, CapPlateFemResult? fem = null)
     {
         GlobalFontSettings.UseWindowsFontsUnderWindows = true;
         string sketch = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N") + ".pdf"), colours = Path.ChangeExtension(sketch, ".fem.pdf");
         try
         {
-            SaveSketch(sketch, CapPlateViews.All(d).Concat(new[] { CapPlate3D.Create(d) with { Title = "3D view" } }).ToList(), 2, 190);
+            SaveSketch(sketch, d.Views().Concat(new[] { d.View3D() with { Title = "3D view" } }).ToList(), 2, 190);
             if (fem != null)
                 SaveSketch(colours, new[] { FemPlot.Create(fem, FemMap.Stress), FemPlot.Create(fem, FemMap.PlasticStrain), FemPlot.Create(fem, FemMap.Displacement) }, 1, 225);
-            var renderer = new PdfDocumentRenderer { Document = Build(d, forces, info, sketch, fem, colours) };
+            var renderer = new PdfDocumentRenderer { Document = Build(d, info, sketch, fem, colours) };
             renderer.RenderDocument();
             renderer.PdfDocument.Save(path);
         }
@@ -64,7 +60,8 @@ public static class CapPlateReport
             double w = page.Width.Point / columns, h = page.Height.Point / Math.Ceiling(views.Count / (double)columns);
             for (int i = 0; i < views.Count; i++)
             {
-                var cell = new XRect(i % columns * w, i / columns * h, w, h);
+                bool alone = i == views.Count - 1 && i % columns == 0;   // the last one fills its row
+                var cell = new XRect(i % columns * w, i / columns * h, alone ? w * columns : w, h);
                 g.DrawRectangle(new XPen(XColors.LightGray, 0.5), cell);
                 PdfViews.Draw(g, views[i], cell);
             }
@@ -72,11 +69,11 @@ public static class CapPlateReport
         doc.Save(path);
     }
 
-    private static Document Build(CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info, string sketch,
+    private static Document Build(ConnectionDesign d, ReportInfo info, string sketch,
         CapPlateFemResult? fem, string colours)
     {
         var doc = new Document();
-        doc.Info.Title = $"Cap plate connection, node {info.Node}, {info.Project}";
+        doc.Info.Title = $"{d.Case.Type.Name}, node {info.Node}, {info.Project}";
         var normal = doc.Styles[StyleNames.Normal]!;
         normal.Font.Name = "Arial"; normal.Font.Size = 9; normal.ParagraphFormat.SpaceAfter = 3;
         var h1 = doc.Styles[StyleNames.Heading1]!;
@@ -86,7 +83,7 @@ public static class CapPlateReport
         s.PageSetup = doc.DefaultPageSetup.Clone();
         s.PageSetup.PageFormat = PageFormat.A4;
         s.PageSetup.LeftMargin = s.PageSetup.RightMargin = "20mm"; s.PageSetup.TopMargin = "22mm"; s.PageSetup.BottomMargin = "20mm";
-        var header = s.Headers.Primary.AddParagraph($"{info.Project}  |  Node {info.Node}  |  Cap plate connection");
+        var header = s.Headers.Primary.AddParagraph($"{info.Project}  |  Node {info.Node}  |  {d.Case.Type.Name}");
         header.Format.Font.Size = 8; header.Format.Borders.Bottom.Width = 0.5;
         var footer = s.Footers.Primary.AddParagraph("PRELIMINARY, not for construction.  Page ");
         footer.AddPageField(); footer.AddText(" of "); footer.AddNumPagesField();
@@ -96,12 +93,12 @@ public static class CapPlateReport
         s.AddPageBreak();
         s.AddParagraph("1. Connection", StyleNames.Heading1);
         s.AddParagraph((info.EditedByUser ? "Geometry entered by the user: " : "Geometry proposed by the program: ") + d.Geometry.Describe()
-            + (d.Geometry.Stiffeners is null ? "." : $", stiffener welds a = {d.Geometry.StiffenerWeldThroat:0}.") + " Parts drawn in red fail a check.");
+            + ". Parts drawn in red fail a check.");
         var image = s.AddImage(sketch);
         image.Width = "170mm"; image.LockAspectRatio = true;
 
         s.AddPageBreak();
-        Input(s, d, forces, info);
+        Input(s, d);
         Summary(s, d);
         s.AddParagraph("6. Checks in detail", StyleNames.Heading1);
         foreach (var c in ByUtilization(d)) Detail(s, c);
@@ -163,70 +160,55 @@ public static class CapPlateReport
         image.Width = "170mm"; image.LockAspectRatio = true;
     }
 
-    private static void Front(Section s, CapPlateDesign d, ReportInfo info)
+    private static void Front(Section s, ConnectionDesign d, ReportInfo info)
     {
         var title = s.AddParagraph("Steel connection calculation");
         title.Format.Font.Size = 20; title.Format.Font.Bold = true; title.Format.SpaceAfter = 2;
-        var sub = s.AddParagraph($"Cap plate under a continuous beam, node {info.Node}");
+        var sub = s.AddParagraph($"{d.Case.Title}, node {info.Node}");
         sub.Format.Font.Size = 12; sub.Format.SpaceAfter = 10;
 
         var t = Table(s, 45, 125);
         Pair(t, "Project", info.Project); Pair(t, "Robot model", info.ModelFile);
-        Pair(t, "Node", info.Node.ToString()); Pair(t, "Beam bars / column bar", $"{info.BeamBars} / {info.ColumnBar}");
-        Pair(t, "Code", "EN 1993-1-8, EN 1993-1-1, EN 1993-1-5"); Pair(t, "National annex", $"{d.Annex.Name}: {d.Annex.Reference}");
+        Pair(t, "Node", info.Node.ToString()); Pair(t, "Bars", d.Case.Bars);
+        Pair(t, "Code", d.Codes); Pair(t, "National annex", $"{d.Annex.Name}: {d.Annex.Reference}");
         Pair(t, "Date", info.Date.ToString("yyyy-MM-dd HH:mm")); Pair(t, "Prepared by", info.PreparedBy);
         Pair(t, "Robot version", info.RobotVersion); Pair(t, "Plugin version", info.PluginVersion);
         s.AddParagraph();
 
-        var critical = d.CriticalConnectionCheck;
-        Box(s, d.ConnectionPasses ? Green : Red, d.ConnectionPasses ? "CONNECTION PASSES THE CHECKS IN THIS REPORT" : "CONNECTION FAILS",
+        var critical = d.Critical;
+        Box(s, d.Passes ? Green : Red, d.Passes ? "CONNECTION PASSES THE CHECKS IN THIS REPORT" : "CONNECTION FAILS",
             critical is null ? "" : $"Highest utilization {critical.Utilization:P0}: {critical.Name}, combination {critical.GoverningCombination}.");
-        if (!d.BeamMemberPasses)
-        {
-            var b = d.Outcome.Governing.First(CapPlateDesign.IsMemberCheck);
-            var (ed, rd, unit) = CheckFormat.Values(b);
-            Box(s, Red, "THE BEAM ITSELF IS OVERLOADED AT THIS COLUMN",
-                $"Bending {ed} {unit} against a resistance of {rd} {unit}: {b.Utilization:P0}. No connection can fix this. The beam or the loads must change, and the connection must then be designed again.");
-        }
+        if (d.MemberWarning != "") Box(s, Red, "MEMBER OVERLOADED", d.MemberWarning);
         foreach (string w in info.Warnings) Box(s, Red, "WARNING", w);
 
         s.AddParagraph("Limitations", StyleNames.Heading1);
-        foreach (string l in Limitations)
+        foreach (string l in Limitations.Concat(d.Limitations))
         {
             var p = s.AddParagraph("•\t" + l);
             p.Format.LeftIndent = "5mm"; p.Format.FirstLineIndent = "-5mm"; p.Format.TabStops.AddTabStop("5mm");
         }
     }
 
-    private static void Input(Section s, CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info)
+    private static void Input(Section s, ConnectionDesign d)
     {
-        var (b, c, g) = (d.Members.Beam, d.Members.Column, d.Geometry);
         s.AddParagraph("2. Members and materials", StyleNames.Heading1);
         var t = Table(s, 45, 125);
-        Pair(t, "Beam", $"{b.Name}, {d.Members.BeamSteel}: h = {b.H:0.#}, b = {b.B:0.#}, tw = {b.Tw:0.#}, tf = {b.Tf:0.#}, r = {b.R:0.#} mm. Wpl,y = {b.WplY / 1e3:0.0} cm³");
-        Pair(t, "Column", $"{c.Name}, {d.Members.ColumnSteel}: {c.H:0.#} mm along the beam, {c.B:0.#} mm across, t = {c.T:0.#} mm");
-        Pair(t, "Cap plate", $"{g.Lp:0.#} × {g.Bp:0.#} × {g.Tp:0.#} mm, {g.PlateSteel}");
-        Pair(t, "Bolts", $"4 × {g.Bolt} {g.BoltGrade}, p = {g.P:0.#} mm along the beam, g = {g.G:0.#} mm across. Holes {g.Bolt.D0:0.#} mm. e1 = {g.E1:0.#}, e2 = {g.E2Plate:0.#} mm");
-        Pair(t, "Column weld", $"Fillet weld all round, throat a = {g.ColumnWeldThroat:0.#} mm." + (g.ContactBearing ? " Column end machined: compression goes through contact." : ""));
-        Pair(t, "Beam stiffeners", g.Stiffeners is { } st
-            ? $"One each side of the web: {st.Bs:0.#} × {st.Ts:0.#} mm, {g.PlateSteel}, corner cut {st.Snipe:0.#} mm, fillet welds to the web a = {g.StiffenerWeldThroat:0.#} mm" : "None");
+        foreach (var (name, text) in d.Inputs) Pair(t, name, text);
 
         s.AddParagraph("3. Partial factors", StyleNames.Heading1);
         s.AddParagraph($"γM0 = {d.Annex.GammaM0:0.00},  γM1 = {d.Annex.GammaM1:0.00},  γM2 = {d.Annex.GammaM2:0.00}.  {d.Annex.Name}: {d.Annex.Reference}.");
 
         s.AddParagraph("4. Design forces at the node", StyleNames.Heading1);
-        s.AddParagraph($"Read from Robot for each ULS combination ({forces.Count}). N positive in tension. \"In plane\" is bending or shear along the beam. Beam values are the largest of both sides.");
-        var f = Table(s, 44, 18, 18, 18, 18, 18, 18, 18);
-        Head(f, "Combination", "Column N (kN)", "V in plane (kN)", "V across (kN)", "M in plane (kNm)", "M across (kNm)", "Beam M (kNm)", "Beam V (kN)");
-        foreach (var x in forces)
-            Cells(f, x.CaseName, K(x.NColumn), K(x.Vx), K(x.Vy), M(x.MAboutY), M(x.MAboutX), M(x.MBeam), K(x.VBeam));
-        for (int i = 1; i < 8; i++) f.Columns[i].Format.Alignment = ParagraphAlignment.Right;
-
-        static string K(double n) => (n / 1e3).ToString("0.0");
-        static string M(double nmm) => (nmm / 1e6).ToString("0.0");
+        var forces = d.Case.Forces;
+        s.AddParagraph($"Read from Robot for each ULS combination ({forces.Rows.Count}). {forces.Note}");
+        int n = forces.Columns.Count - 1;
+        var f = Table(s, new[] { 44.0 }.Concat(Enumerable.Repeat(126.0 / n, n)).ToArray());
+        Head(f, forces.Columns.ToArray());
+        foreach (var row in forces.Rows) Cells(f, row.ToArray());
+        for (int i = 1; i <= n; i++) f.Columns[i].Format.Alignment = ParagraphAlignment.Right;
     }
 
-    private static void Summary(Section s, CapPlateDesign d)
+    private static void Summary(Section s, ConnectionDesign d)
     {
         s.AddParagraph("5. Summary of checks", StyleNames.Heading1);
         var t = Table(s, 72, 20, 20, 14, 16, 14, 14);
@@ -257,7 +239,7 @@ public static class CapPlateReport
         static string With(string unit) => unit == "-" ? "" : " " + unit;
     }
 
-    private static void Detailing(Section s, CapPlateDesign d)
+    private static void Detailing(Section s, ConnectionDesign d)
     {
         s.AddParagraph("7. Spacing and clearances", StyleNames.Heading1);
         var t = Table(s, 60, 34, 30, 16, 16, 14);
@@ -270,7 +252,7 @@ public static class CapPlateReport
         }
     }
 
-    private static IEnumerable<CheckResult> ByUtilization(CapPlateDesign d) => d.Outcome.Governing.OrderByDescending(c => c.Utilization);
+    private static IEnumerable<CheckResult> ByUtilization(ConnectionDesign d) => d.Governing.OrderByDescending(c => c.Utilization);
 
     // ---- layout helpers
 

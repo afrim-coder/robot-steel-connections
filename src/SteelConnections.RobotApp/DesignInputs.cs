@@ -1,84 +1,94 @@
 using System;
-using System.Drawing;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
-using SteelConnections.Core.Bolts;
-using SteelConnections.Core.Connections.CapPlate;
-using SteelConnections.Core.Materials;
-using SteelConnections.Core.Members;
+using SteelConnections.Core.Connections;
 
 namespace SteelConnections.RobotApp;
 
-/// <summary>Ribbon groups with the input fields for the connection. Raises Edited with the new geometry on every change.</summary>
+/// <summary>
+/// Ribbon groups with the input fields of the connection on screen. The connection type says which
+/// fields there are. Raises Edited with all values on every change.
+/// </summary>
 public sealed class DesignInputs
 {
-    public event Action<CapPlateGeometry>? Edited;
+    public event Action<IReadOnlyDictionary<string, object>>? Edited;
 
-    private static readonly SteelGrade[] Grades = { SteelGrade.S235, SteelGrade.S275, SteelGrade.S355, SteelGrade.S420, SteelGrade.S460 };
-    private readonly ComboBox _bolt = List(BoltSize.All.Select(b => b.Name)), _boltGrade = List(new[] { "4.6", "5.6", "8.8", "10.9" });
-    private readonly ComboBox _plateGrade = List(Grades.Select(g => g.Name));
-    private readonly NumericUpDown _p = Number(20, 1000, 5), _g = Number(20, 1000, 5), _tp = Number(4, 80, 1), _lp = Number(50, 1500, 5), _bp = Number(50, 1000, 5),
-        _a = Number(3, 20, 1), _bs = Number(20, 500, 5), _ts = Number(4, 60, 1), _as = Number(3, 20, 1);
-    private readonly CheckBox _stiff = new() { Text = "Use stiffeners", AutoSize = true }, _contact = new() { Text = "Column end machined", AutoSize = true };
-    private double _snipe = 20;
+    private readonly Dictionary<string, Control> _inputs = new();
+    private IReadOnlyList<InputField> _fields = new InputField[0];
     private bool _loading;
 
-    public RibbonGroup Bolts { get; }
-    public RibbonGroup Plate { get; }
-    public RibbonGroup Welds { get; }
-    public RibbonGroup Stiffeners { get; }
+    public IReadOnlyList<RibbonGroup> Groups { get; private set; } = new RibbonGroup[0];
 
-    public DesignInputs()
+    /// <summary>Shows the fields with their values. Returns true if the groups are new and must be put in the ribbon.</summary>
+    public bool Fill(IReadOnlyList<InputField> fields)
     {
-        Bolts = new RibbonGroup("Bolts (4), mm").Field("Size", _bolt).Field("Grade", _boltGrade).Wide(Hint("p along beam, g across"))
-            .Field("p", _p).Field("g", _g).Done();
-        Plate = new RibbonGroup("Cap plate, mm").Field("Length", _lp).Field("Width", _bp).Field("Thickness", _tp).Field("Steel", _plateGrade).Done();
-        Welds = new RibbonGroup("Column weld, mm").Field("Throat a", _a).Wide(_contact).Done();
-        Stiffeners = new RibbonGroup("Beam stiffeners, mm").Wide(_stiff).Field("Width", _bs).Field("Thickness", _ts).Field("Weld a", _as).Done();
-
-        foreach (var c in new[] { _bolt, _boltGrade, _plateGrade }) c.SelectedIndexChanged += (_, _) => Changed();
-        foreach (var n in new[] { _p, _g, _tp, _lp, _bp, _a, _bs, _ts, _as }) n.ValueChanged += (_, _) => Changed();
-        foreach (var c in new[] { _stiff, _contact }) c.CheckedChanged += (_, _) => Changed();
-    }
-
-    public void Fill(CapPlateDesign d)
-    {
+        bool rebuild = !fields.Select(f => (f.Group, f.Key, f.Label)).SequenceEqual(_fields.Select(f => (f.Group, f.Key, f.Label)));
+        _fields = fields;
+        if (rebuild) Build();
         _loading = true;
-        var (g, b) = (d.Geometry, d.Members.Beam);
-        _bolt.SelectedItem = g.Bolt.Name; _boltGrade.SelectedItem = g.BoltGrade.Name; _plateGrade.SelectedItem = g.PlateSteel.Name;
-        Set(_p, g.P); Set(_g, g.G); Set(_tp, g.Tp); Set(_lp, g.Lp); Set(_bp, g.Bp); Set(_a, g.ColumnWeldThroat);
-        _contact.Checked = g.ContactBearing;
-        _stiff.Checked = g.Stiffeners is not null;
-        _snipe = g.Stiffeners?.Snipe ?? Math.Ceiling((b.R + 5) / 5) * 5;
-        Set(_bs, g.Stiffeners?.Bs ?? Math.Floor(((b.B - b.Tw) / 2 - 5) / 5) * 5);
-        Set(_ts, g.Stiffeners?.Ts ?? 10); Set(_as, g.StiffenerWeldThroat);
-        EnableStiffeners();
+        foreach (var f in fields.Where(f => f.Key != ""))
+            switch (_inputs[f.Key])
+            {
+                case NumericUpDown n: n.Value = Math.Max(n.Minimum, Math.Min(n.Maximum, (decimal)(double)f.Value!)); break;
+                case CheckBox c: c.Checked = (bool)f.Value!; break;
+                case ComboBox l: l.SelectedItem = f.Value; break;
+            }
         _loading = false;
+        Enable();
+        return rebuild;
     }
 
-    private CapPlateGeometry Read() => new(
-        (double)_tp.Value, (double)_lp.Value, (double)_bp.Value, Grades[_plateGrade.SelectedIndex],
-        BoltSize.Get((string)_bolt.SelectedItem!), BoltGrade.Parse((string)_boltGrade.SelectedItem!), (double)_p.Value, (double)_g.Value,
-        (double)_a.Value, _stiff.Checked ? new BearingStiffenerPair((double)_bs.Value, (double)_ts.Value, _snipe) : null,
-        (double)_as.Value, _contact.Checked);
+    private void Build()
+    {
+        _inputs.Clear();
+        Groups = _fields.GroupBy(f => f.Group).Select(fields =>
+        {
+            var group = new RibbonGroup(fields.Key);
+            foreach (var f in fields)
+            {
+                if (f.Key == "") { group.Wide(new Label { Text = f.Label, AutoSize = true }); continue; }
+                var input = _inputs[f.Key] = Create(f);
+                if (input is CheckBox) group.Wide(input); else group.Field(f.Label, input);
+            }
+            return group.Done();
+        }).ToList();
+    }
+
+    private Control Create(InputField f)
+    {
+        switch (f.Value)
+        {
+            case bool:
+                var check = new CheckBox { Text = f.Label, AutoSize = true };
+                check.CheckedChanged += (_, _) => Changed();
+                return check;
+            case string:
+                var list = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 68 };
+                list.Items.AddRange(f.Options!.Cast<object>().ToArray());
+                list.SelectedIndexChanged += (_, _) => Changed();
+                return list;
+            default:
+                var number = new NumericUpDown { Minimum = (decimal)f.Min, Maximum = (decimal)f.Max, Increment = (decimal)f.Step, Width = 62, TextAlign = HorizontalAlignment.Right };
+                number.ValueChanged += (_, _) => Changed();
+                return number;
+        }
+    }
 
     private void Changed()
     {
         if (_loading) return;
-        EnableStiffeners();
-        Edited?.Invoke(Read());
+        Enable();
+        Edited?.Invoke(_inputs.ToDictionary(p => p.Key, p => p.Value switch
+        {
+            NumericUpDown n => (object)(double)n.Value,
+            CheckBox c => c.Checked,
+            var list => ((ComboBox)list).SelectedItem,
+        }));
     }
 
-    private void EnableStiffeners() { foreach (var n in new[] { _bs, _ts, _as }) n.Enabled = _stiff.Checked; }
-    private static void Set(NumericUpDown n, double v) => n.Value = Math.Max(n.Minimum, Math.Min(n.Maximum, (decimal)v));
-
-    private static Label Hint(string text) => new() { Text = text, AutoSize = true };
-    private static ComboBox List(System.Collections.Generic.IEnumerable<string> items)
+    private void Enable()
     {
-        var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 62 };
-        c.Items.AddRange(items.Cast<object>().ToArray());
-        return c;
+        foreach (var f in _fields.Where(f => f.EnabledBy != null)) _inputs[f.Key].Enabled = ((CheckBox)_inputs[f.EnabledBy!]).Checked;
     }
-    private static NumericUpDown Number(int min, int max, int step) =>
-        new() { Minimum = min, Maximum = max, Increment = step, DecimalPlaces = 0, Width = 62, TextAlign = HorizontalAlignment.Right };
 }

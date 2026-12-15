@@ -21,7 +21,10 @@ public sealed class NodeForcesForm : Form
     private readonly Func<NodeReport> _read;
     private readonly Ribbon _ribbon = new();
     private readonly DesignInputs _inputs = new();
-    private readonly RibbonGroup _designGroup = new("Design");
+    private readonly RibbonGroup _typeGroup = new("Connection"), _designGroup = new("Design");
+    private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    private Control _page = null!;   // ribbon page that holds the input groups
+    private bool _loading;
     private readonly DrawingPanel _drawing = new();
     private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, Size = new Size(1200, 600), SplitterWidth = 6, BackColor = Color.FromArgb(206, 208, 211) };
     private readonly Label _title = TextLine(SystemColors.ControlText), _warnings = TextLine(Color.Firebrick), _design = TextLine(SystemColors.ControlText), _femText = TextLine(SystemColors.ControlText);
@@ -69,7 +72,8 @@ public sealed class NodeForcesForm : Form
         _split.Panel2.Controls.AddRange(new Control[] { _tabs, _design, _warnings, _title });
         Controls.AddRange(new Control[] { _split, _status, _ribbon });
 
-        _inputs.Edited += g => { StopFem(); _report.Check(g); ShowDesign(); };
+        _inputs.Edited += values => { StopFem(); _report.Check(values); ShowDesign(); };
+        _type.SelectedIndexChanged += (_, _) => ChooseType();
         _split.Panel2.Resize += (_, _) => WrapText();
         FormClosing += (_, _) => StopFem();
         Reload();
@@ -86,7 +90,7 @@ public sealed class NodeForcesForm : Form
 
         _scale.Items.AddRange(new object[] { "Auto", "× 1", "× 5", "× 10", "× 20", "× 50" });
         _scale.SelectedIndex = 0;
-        _ribbon.AddPage("Connection", Node(), _inputs.Bolts, _inputs.Plate, _inputs.Welds, _inputs.Stiffeners,
+        _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Done(),
             _designGroup.Big(RibbonGroup.Button("Reset", Icons.Reset, ResetDesign)).Done(),
             new RibbonGroup("FEM").Big(Run()).Done(), Report());
         _ribbon.AddPage("FEM", Node(), new RibbonGroup("Calculation").Big(Run()).Big(Stop()).Done(),
@@ -102,13 +106,12 @@ public sealed class NodeForcesForm : Form
     {
         StopFem();
         _report = _read();
-        _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
-        if (_report.Design != null) _inputs.Fill(_report.Design);
-        foreach (var g in new[] { _inputs.Bolts, _inputs.Plate, _inputs.Welds, _inputs.Stiffeners, _designGroup }) g.Enabled = _report.Design != null;
-        _case.Items.Clear();
-        _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
-        if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
-        ShowDesign();
+        _loading = true;
+        _type.Items.Clear();
+        _type.Items.AddRange(_report.Cases.Select(c => (object)c.Type.Name).ToArray());
+        if (_type.Items.Count > 0) _type.SelectedIndex = 0;
+        _loading = false;
+        ShowType();
 
         _forces.Rows.Clear();
         foreach (var r in _report.Rows)
@@ -117,21 +120,54 @@ public sealed class NodeForcesForm : Form
         _tabs.SelectedTab = _report.Design is null ? _forcesPage : _checksPage;
     }
 
+    private void ChooseType()
+    {
+        if (_loading || _type.SelectedIndex < 0) return;
+        StopFem();
+        _report.Choose(_report.Cases[_type.SelectedIndex]);
+        ShowType();
+    }
+
+    /// <summary>Everything that changes with the node or the connection type.</summary>
+    private void ShowType()
+    {
+        _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
+        FillInputs();
+        foreach (var g in _inputs.Groups.Concat(new[] { _typeGroup, _designGroup })) g.Enabled = _report.Design != null;
+        _case.Items.Clear();
+        _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
+        if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
+        ShowDesign();
+    }
+
+    private void FillInputs()
+    {
+        if (_report.Design is not { } d) return;
+        var old = _inputs.Groups;
+        if (!_inputs.Fill(d.Case.Fields(d.Geometry))) return;
+        _page.SuspendLayout();
+        foreach (var g in old) g.Dispose();   // also takes it off the page
+        int at = _page.Controls.GetChildIndex(_typeGroup);
+        foreach (var g in _inputs.Groups) { _page.Controls.Add(g); _page.Controls.SetChildIndex(g, ++at); }
+        _page.ResumeLayout();
+    }
+
     private void ResetDesign()
     {
         StopFem();
         _report.ResetDesign();
-        if (_report.Design != null) _inputs.Fill(_report.Design);
+        FillInputs();
         ShowDesign();
     }
 
     /// <summary>Everything that changes when the user edits the connection.</summary>
     private void ShowDesign()
     {
-        Set(_warnings, string.Join(Environment.NewLine, new[] { _report.BeamWarning() }.Concat(_report.Warnings).Where(w => w != "")));
+        Set(_warnings, string.Join(Environment.NewLine, new[] { _report.Design?.MemberWarning ?? "" }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
-        _design.ForeColor = _report.Design is { ConnectionPasses: false } ? Color.Firebrick : Color.DarkGreen;
-        foreach (var b in _exports.Concat(_runs)) b.Enabled = _report.Design != null;
+        _design.ForeColor = _report.Design is { Passes: false } ? Color.Firebrick : Color.DarkGreen;
+        foreach (var b in _exports) b.Enabled = _report.Design != null;
+        Busy(_running != null);
         Status("", false);
 
         _checks.Rows.Clear();
@@ -148,7 +184,7 @@ public sealed class NodeForcesForm : Form
 
     private async void RunFem()
     {
-        if (_running != null || _report.Design is null) return;
+        if (_running != null || !_report.CanRunFem) return;
         var report = _report;
         var cancel = _running = new CancellationTokenSource();
         Busy(true);
@@ -192,7 +228,7 @@ public sealed class NodeForcesForm : Form
 
     private void Busy(bool busy)
     {
-        foreach (var b in _runs) b.Enabled = !busy && _report.Design != null;
+        foreach (var b in _runs) b.Enabled = !busy && _report.CanRunFem;
         foreach (var b in _stops) b.Enabled = busy;
     }
 

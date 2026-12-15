@@ -23,7 +23,8 @@ public sealed class Ribbon : Panel
         Controls.Add(_tabs);
     }
 
-    public void AddPage(string title, params RibbonGroup[] groups)
+    /// <summary>Returns the panel that holds the groups, so they can be changed later.</summary>
+    public Control AddPage(string title, params RibbonGroup[] groups)
     {
         int index = _pages.Count;
         var tab = new Label { Text = title, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0, 0, 2, 0), ForeColor = Ink, Cursor = Cursors.Hand };
@@ -35,6 +36,7 @@ public sealed class Ribbon : Panel
         Controls.Add(page);
         page.BringToFront();   // docked after, so below, the tabs
         Select(0);
+        return page;
     }
 
     public void Select(int index)

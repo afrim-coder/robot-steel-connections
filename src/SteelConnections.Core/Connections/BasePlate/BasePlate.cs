@@ -30,7 +30,7 @@ public sealed record BasePlateGeometry(
     double Tp, double Lp, double Bp, SteelGrade PlateSteel,
     BoltSize Anchor, BoltGrade AnchorGrade, double Px, double Py,
     double WeldThroat, Concrete Concrete, double GroutThickness = 30,
-    double? FoundationL = null, double? FoundationB = null)
+    double? FoundationL = null, double? FoundationB = null) : IConnectionGeometry
 {
     public string Describe() =>
         $"Base plate {Lp:0}×{Bp:0}×{Tp:0} {PlateSteel}, 4 anchors {Anchor} {AnchorGrade} ({Px:0} × {Py:0}), " +

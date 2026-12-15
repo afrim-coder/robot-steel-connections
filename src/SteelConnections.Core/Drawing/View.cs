@@ -5,7 +5,7 @@ using System.Linq;
 namespace SteelConnections.Core.Drawing;
 
 /// <summary>Fill colour by part. The renderer (window or PDF) picks the actual colours.</summary>
-public enum Tone { None, Beam, Plate, Column, Stiffener, Bolt, Weld, Fail }
+public enum Tone { None, Beam, Plate, Column, Stiffener, Bolt, Weld, Concrete, Grout, Fail }
 
 /// <summary>Line type. Fail is the same as Solid but red.</summary>
 public enum Stroke { None, Solid, Hidden, Centre, Dimension, Fail }

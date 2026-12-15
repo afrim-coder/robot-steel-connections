@@ -19,7 +19,7 @@ public sealed record CapPlateGeometry(
     double ColumnWeldThroat,
     BearingStiffenerPair? Stiffeners = null,
     double StiffenerWeldThroat = 4,
-    bool ContactBearing = false)
+    bool ContactBearing = false) : IConnectionGeometry
 {
     public double E1 => (Lp - P) / 2;          // plate end distance along beam
     public double E2Plate => (Bp - G) / 2;     // plate edge distance across beam
@@ -27,7 +27,7 @@ public sealed record CapPlateGeometry(
     public string Describe() =>
         $"Cap plate {Lp:0}×{Bp:0}×{Tp:0} {PlateSteel}, 4 × {Bolt} {BoltGrade} (p = {P:0}, g = {G:0}), " +
         $"column weld a = {ColumnWeldThroat:0}" +
-        (Stiffeners is { } s ? $", web stiffeners 2 × {s.Bs:0}×{s.Ts:0}" : ", no web stiffeners") +
+        (Stiffeners is { } s ? $", web stiffeners 2 × {s.Bs:0}×{s.Ts:0}, stiffener welds a = {StiffenerWeldThroat:0}" : ", no web stiffeners") +
         (ContactBearing ? ", column end in full contact" : "");
 }
 

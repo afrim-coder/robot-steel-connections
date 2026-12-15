@@ -5,23 +5,23 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
-using SteelConnections.Core.Connections.CapPlate;
+using SteelConnections.Core.Connections;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
-/// <summary>Draws the four views. Double-click one to enlarge it, drag the 3D view to turn it.</summary>
+/// <summary>Draws the flat views and the 3D view. Double-click one to enlarge it, drag the 3D view to turn it.</summary>
 public sealed class DrawingPanel : Control
 {
     private static readonly Dictionary<Tone, Color> Fills = new()
     {
         [Tone.Beam] = Color.FromArgb(196, 212, 230), [Tone.Plate] = Color.FromArgb(250, 214, 140), [Tone.Column] = Color.FromArgb(190, 200, 190),
         [Tone.Stiffener] = Color.FromArgb(150, 200, 160), [Tone.Bolt] = Color.FromArgb(95, 105, 120), [Tone.Weld] = Color.FromArgb(235, 130, 40),
-        [Tone.Fail] = Color.FromArgb(235, 75, 65),
+        [Tone.Concrete] = Color.FromArgb(222, 222, 218), [Tone.Grout] = Color.FromArgb(198, 192, 180), [Tone.Fail] = Color.FromArgb(235, 75, 65),
     };
 
-    private CapPlateDesign? _design;
+    private ConnectionDesign? _design;
     private IReadOnlyList<Core.Drawing.View> _flat = new Core.Drawing.View[0];
     private double _yaw = 35, _pitch = 18;
     private int _enlarged = -1;
@@ -38,32 +38,37 @@ public sealed class DrawingPanel : Control
         Dock = DockStyle.Fill;
     }
 
-    public void ShowDesign(CapPlateDesign? design)
+    public void ShowDesign(ConnectionDesign? design)
     {
         _design = design;
-        _flat = design is null ? new Core.Drawing.View[0] : CapPlateViews.All(design);
+        int before = _flat.Count;
+        _flat = design?.Views() ?? new Core.Drawing.View[0];
+        if (_flat.Count != before) _enlarged = -1;
         Invalidate();
     }
+
+    /// <summary>Number of the 3D view: it comes after the flat ones.</summary>
+    private int Solid => _flat.Count;
 
     /// <summary>Shows FEM results instead of the plain 3D view; null goes back to the plain one.</summary>
     public void ShowFem(CapPlateFemResult? fem, FemMap map, double scale)
     {
-        if (fem != null && _fem is null) _enlarged = 3;   // new results: show them large
+        if (fem != null && _fem is null) _enlarged = Solid;   // new results: show them large
         else if (fem is null && _fem != null) _enlarged = -1;
         (_fem, _map, _scale) = (fem, map, scale);
         Invalidate();
     }
 
-    private Core.Drawing.View View3D() => _fem is null ? CapPlate3D.Create(_design!, _yaw, _pitch) : FemPlot.Create(_fem, _map, _yaw, _pitch, _scale);
+    private Core.Drawing.View View3D() => _fem is null ? _design!.View3D(_yaw, _pitch) : FemPlot.Create(_fem, _map, _yaw, _pitch, _scale);
 
     private Rectangle Cell(int i)
     {
         if (_enlarged >= 0) return i == _enlarged ? ClientRectangle : Rectangle.Empty;
-        int w = Width / 2, h = Height / 2;
-        return new Rectangle(i % 2 * w, i / 2 * h, w, h);
+        int w = Width / 2, h = Height / ((Solid + 2) / 2);
+        return new Rectangle(i % 2 * w, i / 2 * h, i == Solid && i % 2 == 0 ? Width : w, h);   // the last one fills its row
     }
 
-    private int CellAt(Point p) => Enumerable.Range(0, 4).FirstOrDefault(i => Cell(i).Contains(p));
+    private int CellAt(Point p) => Enumerable.Range(0, Solid + 1).FirstOrDefault(i => Cell(i).Contains(p));
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -71,21 +76,21 @@ public sealed class DrawingPanel : Control
         if (_design is null) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i <= Solid; i++)
         {
             var cell = Cell(i);
             if (cell.Width < 40 || cell.Height < 40) continue;
-            Render(e.Graphics, i < 3 ? _flat[i] : View3D(), cell, Font);
+            Render(e.Graphics, i < Solid ? _flat[i] : View3D(), cell, Font);
             e.Graphics.DrawRectangle(Pens.Gainsboro, cell.X, cell.Y, cell.Width - 1, cell.Height - 1);
         }
     }
 
-    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (CellAt(e.Location) == 3) _drag = e.Location; }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (CellAt(e.Location) == Solid) _drag = e.Location; }
     protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _drag = null; }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = CellAt(e.Location) == 3 ? Cursors.SizeAll : Cursors.Default;
+        Cursor = CellAt(e.Location) == Solid ? Cursors.SizeAll : Cursors.Default;
         if (_drag is not { } from) return;
         _yaw -= (e.X - from.X) * 0.5;
         _pitch = Math.Max(-85, Math.Min(85, _pitch + (e.Y - from.Y) * 0.5));
