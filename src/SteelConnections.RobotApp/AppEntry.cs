@@ -20,21 +20,8 @@ public static class AppEntry
         foreach (var old in Application.OpenForms.Cast<Form>().Where(f => f.Name == NodeForcesForm.FormName).ToList())
             old.Close();
 
-        var form = new NodeForcesForm(() => ReadAndLog(app, loadedFrom));
+        var form = new NodeForcesForm(new ConnectionModel(new RobotModelReader(app), loadedFrom));
         form.Show(new RobotWindowHandle());
-    }
-
-    private static NodeReport ReadAndLog(RobotApplication app, string loadedFrom)
-    {
-        NodeReport report;
-        try { report = new RobotModelReader(app).ReadSelectedNode(); }
-        catch (Exception ex)
-        {
-            RunLog.Write(loadedFrom, ex.ToString());
-            return NodeReport.Problem("Reading the model failed: " + ex.Message + Environment.NewLine + "Details are in " + RunLog.FilePath);
-        }
-        RunLog.Write(loadedFrom, report.ToText());
-        return report;
     }
 
     /// <summary>Keeps the window in front of Robot's main window.</summary>

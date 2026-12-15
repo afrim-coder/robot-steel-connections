@@ -19,7 +19,7 @@ namespace SteelConnections.Reporting;
 /// <param name="EditedByUser">True if the geometry is the user's own version, not the program's proposal.</param>
 /// <param name="Warnings">Warnings from reading the model, e.g. results out of date.</param>
 public sealed record ReportInfo(string Project, string ModelFile, int Node, DateTime Date,
-    string RobotVersion, string PluginVersion, string PreparedBy, bool EditedByUser, IReadOnlyList<string> Warnings);
+    string RobotVersion, string PluginVersion, string PreparedBy, bool EditedByUser, IReadOnlyList<string> Warnings, string Saved = "");
 
 /// <summary>Full PDF calculation report, the same for every connection type.</summary>
 public static class ConnectionReport
@@ -177,6 +177,7 @@ public static class ConnectionReport
         Pair(t, "Node", info.Node.ToString()); Pair(t, "Bars", d.Case.Bars);
         Pair(t, "Code", d.Codes); Pair(t, "National annex", $"{d.Annex.Name}: {d.Annex.Reference}");
         Pair(t, "Date", info.Date.ToString("yyyy-MM-dd HH:mm")); Pair(t, "Prepared by", info.PreparedBy);
+        Pair(t, "Sizes", info.EditedByUser ? "Changed by the user" : "Proposed by the program"); if (info.Saved != "") Pair(t, "Connection file", info.Saved);
         Pair(t, "Robot version", info.RobotVersion); Pair(t, "Plugin version", info.PluginVersion);
         s.AddParagraph();
 

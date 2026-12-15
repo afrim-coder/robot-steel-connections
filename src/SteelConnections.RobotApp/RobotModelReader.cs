@@ -4,12 +4,13 @@ using System.Linq;
 using RobotOM;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
+using SteelConnections.Core.Saving;
 using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
 /// <summary>Reads the bars meeting at a node and their end forces for every ULS combination.</summary>
-public sealed class RobotModelReader
+public sealed class RobotModelReader : IModelReader
 {
     private readonly RobotApplication _robot;
     public RobotModelReader(RobotApplication robot) => _robot = robot;
@@ -96,8 +97,24 @@ public sealed class RobotModelReader
         }
     }
 
+    public bool IsOpen => _robot.Project.IsActive != 0;
+    /// <summary>Full path of the model. Not a real file if the model was never saved.</summary>
+    public string ModelFile => _robot.Project.FileName ?? "";
+
+    /// <summary>Every node where a bar starts or ends.</summary>
+    public IReadOnlyList<int> BarEnds()
+    {
+        var bars = Structure.Bars.GetAll();
+        return Enumerable.Range(1, bars.Count).Select(i => (IRobotBar)bars.Get(i)).SelectMany(b => new[] { b.StartNode, b.EndNode }).Distinct().OrderBy(n => n).ToList();
+    }
+
+    /// <summary>The bars at a node in the form in which they are saved. Empty if the node is gone.</summary>
+    public List<SavedBar> SavedBars(int node) => Structure.Nodes.Exist(node) == 0 ? new()
+        : BarsAtNode(node).Select(b => new SavedBar(b.BarNumber, b.Section, b.Material)).Distinct().OrderBy(b => b.Bar).ToList();
+
     /// <summary>Reads the node selected in Robot. Changes nothing in the model.</summary>
-    public NodeReport ReadSelectedNode()
+    /// <param name="saved">Gives the connection saved at a node, or null.</param>
+    public NodeReport ReadSelectedNode(Func<int, SavedConnection?>? saved = null)
     {
         if (_robot.Project.IsActive == 0) return NodeReport.Problem("Open a project in Robot first.");
         var selection = Structure.Selections.Get(IRobotObjectType.I_OT_NODE);
@@ -105,12 +122,13 @@ public sealed class RobotModelReader
             return NodeReport.Problem(selection.Count == 0
                 ? "Select one node in Robot, then click \"Read node\"."
                 : $"{selection.Count} nodes are selected. Select only one.");
-        return ReadNode(selection.Get(1));
+        return ReadNode(selection.Get(1), saved);
     }
 
     /// <summary>Reads one node, whatever is selected. Changes nothing in the model.</summary>
-    public NodeReport ReadNode(int node)
+    public NodeReport ReadNode(int node, Func<int, SavedConnection?>? saved = null)
     {
+        if (Structure.Nodes.Exist(node) == 0) return new NodeReport(node, new NodeReport.Row[0], new[] { "This node is not in the model any more." });
         var warnings = new List<string>();
         var status = Structure.Results.Status;
         if (status == IRobotResultStatusType.I_RST_NONE)
@@ -131,7 +149,7 @@ public sealed class RobotModelReader
         }
         var support = (IRobotNode)Structure.Nodes.Get(node);
         string? supportName = support.HasLabel(IRobotLabelType.I_LT_SUPPORT) != 0 ? support.GetLabelName(IRobotLabelType.I_LT_SUPPORT) : null;
-        return new NodeReport(node, rows, warnings, new JointInfo(node, members, supportName))
+        return new NodeReport(node, rows, warnings, new JointInfo(node, members, supportName), saved?.Invoke(node))
         {
             ReadCuts = FemLoads,
             BarLengths = j => (Math.Min(Length(j.BeamA), j.BeamB is null ? double.MaxValue : Length(j.BeamB)), Length(j.Column)),

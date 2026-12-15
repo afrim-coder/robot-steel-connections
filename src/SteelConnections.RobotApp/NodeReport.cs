@@ -12,6 +12,7 @@ using SteelConnections.Core.Connections.Corner;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Saving;
 using SteelConnections.Fem;
 using SteelConnections.Reporting;
 
@@ -35,24 +36,41 @@ public sealed class NodeReport
     /// <summary>What the program proposed for the type on screen.</summary>
     public ConnectionDesign? Proposed { get; private set; }
 
-    public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, JointInfo? joint = null)
+    public NodeReport(int? node, IReadOnlyList<Row> rows, IReadOnlyList<string> warnings, JointInfo? joint = null, SavedConnection? saved = null)
     {
+        _members = joint?.Members ?? new JointMember[0]; Saved = saved;
         Node = node; Rows = rows; _modelWarnings = warnings;
         var (cases, refused) = (new List<ConnectionCase>(), new List<(string, string)>());
         if (joint != null)
             foreach (var type in ConnectionTypes.All)
                 if (type.TryCreate(joint, out string why) is { } fits) cases.Add(fits); else if (!refused.Contains((type.Name, why))) refused.Add((type.Name, why));
+        _refused = refused;
+        string lost = "";
+        if (saved != null && cases.Count > 0)
+        {
+            string changes = saved.Changes(_members);
+            if (saved.Restore(cases, out lost) is { } found)
+            {
+                Cases = cases;
+                Design = found.Case.Verify(found.Geometry, Annex);
+                Edited = saved.Edited; Restored = true;
+                if (changes != "") { KeepSaved = true; _savedWarnings.Add($"The model changed since this connection was saved: {changes}. The saved sizes are kept. Check them, or click Design again."); }
+                return;
+            }
+            KeepSaved = true;
+            _savedWarnings.Add($"The saved connection, {saved.Connection}, is not used: {lost}.{(changes == "" ? "" : $" Changes: {changes}.")} This is a new proposal. It replaces the saved one when you change it or click Save.");
+        }
         // A type that works comes before one that does not. Of two ways to make a corner, the one with more reserve comes first.
         Cases = cases.Count < 2 ? cases : cases.Select(c => (Case: c, Result: c.Design(Annex))).OrderByDescending(c => c.Result.Passes && c.Result.Missing == "").ThenByDescending(c => c.Result.Passes)
             .ThenBy(c => c.Case is CornerCase ? c.Result.Critical?.Utilization : 0).Select(c => c.Case).ToList();
-        _refused = refused;
-        if (cases.Count > 0) Choose(Cases[0]);
+        if (cases.Count > 0) Propose(Cases[0]);
     }
 
     public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
 
     /// <summary>Designs the joint as this connection type.</summary>
-    public void Choose(ConnectionCase c) { Design = Proposed = c.Design(Annex); Fem = null; }
+    public void Choose(ConnectionCase c) { Propose(c); Changed(); }
+    private void Propose(ConnectionCase c) { Design = Proposed = c.Design(Annex); Edited = false; Fem = null; }
 
     /// <summary>Checks the user's own sizes against the same forces.</summary>
     public void Check(IReadOnlyDictionary<string, object> values)
@@ -60,11 +78,44 @@ public sealed class NodeReport
         if (Design is null) return;
         Fem = null;
         Design = Design.Case.Verify(Design.Case.Geometry(values), Annex);
+        Edited = !Equals(Design.Geometry, Proposed?.Geometry);
+        Changed();
     }
-    public void ResetDesign() { Design = Proposed; Fem = null; }
-    private bool Edited => Design != null && !Equals(Design.Geometry, Proposed?.Geometry);
+    /// <summary>Back to the program's proposal, for the forces in Robot now.</summary>
+    public void DesignAgain() { if (Design is { } d) Choose(d.Case); }
+    /// <summary>The sizes on screen are the user's own.</summary>
+    public bool Edited { get; private set; }
 
-    public IEnumerable<string> Warnings => _modelWarnings.Concat(Design?.Case.Warnings ?? new string[0]).Concat(Design?.Warnings ?? new string[0]);
+    // ---- saved connection
+
+    private readonly IReadOnlyList<JointMember> _members;
+    private readonly List<string> _savedWarnings = new();
+
+    /// <summary>The connection in the file beside the model, or null.</summary>
+    public SavedConnection? Saved { get; private set; }
+    /// <summary>The design on screen came from that file.</summary>
+    public bool Restored { get; private set; }
+    /// <summary>The saved connection does not match the model. It stays in the file until the user decides.</summary>
+    public bool KeepSaved { get; private set; }
+
+    private void Changed() { KeepSaved = false; _savedWarnings.Clear(); }
+    /// <summary>The user wants what is on screen.</summary>
+    public void Accept() => Changed();
+
+    /// <summary>What must be written, or null if the file already has it or must keep what it has.</summary>
+    public SavedConnection? ToSave(double femMesh, DateTime now)
+    {
+        if (Design is null || Node is null || KeepSaved) return null;
+        var s = SavedConnection.From(Node.Value, Design, _members, Edited, femMesh, now, Environment.UserName, PluginVersion());
+        return s.SameAs(Saved) ? null : s;
+    }
+    public void WasSaved(SavedConnection s) => Saved = s;
+
+    public string SavedText() => Saved is null || Design is null ? ""
+        : $"Saved {When(Saved)}" + (Saved.SavedBy == "" ? "" : " by " + Saved.SavedBy) + (Restored ? ". The checks use the forces that are in Robot now." : ".");
+    public static string When(SavedConnection s) => s.SavedAt?.ToString("dd-MM-yyyy HH:mm") ?? s.SavedText;
+
+    public IEnumerable<string> Warnings => _modelWarnings.Concat(_savedWarnings).Concat(Design?.Case.Warnings ?? new string[0]).Concat(Design?.Warnings ?? new string[0]);
     public IEnumerable<string> CaseNames => Design?.Case.CaseNames ?? new string[0];
     public string GoverningCase => Design?.Critical?.GoverningCombination ?? CaseNames.FirstOrDefault() ?? "";
 
@@ -128,11 +179,17 @@ public sealed class NodeReport
 
     private ReportInfo Info()
     {
+        return new ReportInfo(ProjectName, ModelFile, Node ?? 0, DateTime.Now, RobotVersion, PluginVersion(),
+            Environment.UserName, Edited, Warnings.ToList(),
+            Saved is null || KeepSaved ? "Not saved with the model" : $"Saved with the model {When(Saved)} by {Saved.SavedBy}");
+    }
+
+    private static string PluginVersion()
+    {
         var version = typeof(NodeReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
         int plus = version.IndexOf('+');   // version+git commit
         if (plus >= 0) version = version.Substring(0, plus) + ", commit " + version.Substring(plus + 1, Math.Min(7, version.Length - plus - 1));
-        return new ReportInfo(ProjectName, ModelFile, Node ?? 0, DateTime.Now, RobotVersion, version,
-            Environment.UserName, Edited, Warnings.ToList());
+        return version;
     }
 
     public string PdfFileName()
@@ -140,6 +197,18 @@ public sealed class NodeReport
         string name = $"{ProjectName} - node {Node} - {Design?.Case.Name.ToLowerInvariant().Replace(":", "")}.pdf";
         foreach (char c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         return name;
+    }
+
+    /// <summary>One row for the list of all connections: node, type, result, used, check, who, when, sizes.</summary>
+    public string[] ListCells(int node)
+    {
+        string who = Saved is null ? "" : Saved.Edited ? "user" : "program", when = Saved is null ? "" : When(Saved);
+        if (Design is null || Saved is null || (KeepSaved && !Restored))
+            return new[] { node.ToString(), Saved?.Connection ?? "", "CHECK NODE", "", Design is null ? string.Join(" ", Warnings.Concat(new[] { JointText() }).Where(x => x != "").Take(1)).Replace(Environment.NewLine, " ") : _savedWarnings[0], who, when, "" };
+        var c = Design.Critical;
+        string result = !Design.Passes ? "FAILS" : Design.Missing != "" ? "NOT COMPLETE" : KeepSaved ? "MODEL CHANGED" : Design.MemberWarning != "" ? "BEAM OVERLOADED" : "OK";
+        string why = result switch { "FAILS" => Design.Detailing.Where(x => !x.Passes).Select(x => x.Name).DefaultIfEmpty(c?.Name ?? "").First(), "NOT COMPLETE" => Design.Missing, "BEAM OVERLOADED" => Design.MemberWarning, "MODEL CHANGED" => _savedWarnings[0], _ => c?.Name ?? "" };
+        return new[] { node.ToString(), Design.Case.Name, result, c?.Utilization.ToString("P0") ?? "", why, who, when, Design.Geometry.Describe() };
     }
 
     // ---- text
@@ -158,10 +227,10 @@ public sealed class NodeReport
         if (Design is null) return "";
         var c = Design.Critical;
         var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x)).OrderByDescending(x => x.Utilization)).Where(x => !x.Passes).Select(x => x.Name).ToList();
-        return (failed.Count == 0 ? Design.Missing == "" ? "CONNECTION PASSES" : $"DESIGN NOT COMPLETE: {Design.Missing}. The other parts pass" : "CONNECTION FAILS" + (Edited ? "" : ", no passing design found, closest one shown")
+        return (failed.Count == 0 ? Design.Missing == "" ? "CONNECTION PASSES" : $"DESIGN NOT COMPLETE: {Design.Missing}. The other parts pass" : "CONNECTION FAILS" + (Edited ? "" : Proposed is null ? " with the forces in Robot now. Click Design again to look for one that passes" : ", no passing design found, closest one shown")
                 + ": " + failed[0] + (failed.Count > 1 ? $" and {failed.Count - 1} more" : ""))
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
-            + Environment.NewLine + (!Edited ? "Proposed: " : "Your version: ") + Design.Geometry.Describe() + "."
+            + Environment.NewLine + (Edited ? "Your version: " : Proposed is null ? "Saved proposal: " : "Proposed: ") + Design.Geometry.Describe() + "."
             + Environment.NewLine + Design.Annex.Name + " annex. Preliminary: have an engineer check it. " + Design.NotChecked;
     }
 

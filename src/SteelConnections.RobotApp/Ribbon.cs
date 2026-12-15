@@ -191,6 +191,18 @@ internal static class Icons
                 g.FillRectangle(b, 3 + i * 6.5f, 3 + j * 6.5f, 6, 6);
             }
     });
+    public static Bitmap Save => Draw(g =>
+    {
+        using var b = new SolidBrush(Blue);
+        g.FillRectangle(b, 4, 4, 24, 24);
+        g.FillRectangle(Brushes.White, 9, 4, 14, 9); g.FillRectangle(b, 17, 5, 4, 6);
+        g.FillRectangle(Brushes.White, 8, 17, 16, 11);
+    });
+    public static Bitmap All => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var b = new SolidBrush(Blue);
+        for (int i = 0; i < 4; i++) { g.FillRectangle(b, 4, 4 + 7 * i, 5, 4); g.DrawLine(p, 12, 6 + 7 * i, 28, 6 + 7 * i); }
+    });
     public static Bitmap Stop => Draw(g => { using var b = new SolidBrush(Red); g.FillRectangle(b, 7, 7, 18, 18); });
     public static Bitmap Pdf => Draw(g =>
     {

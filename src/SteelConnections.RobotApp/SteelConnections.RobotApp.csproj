@@ -18,6 +18,8 @@
     </Reference>
     <!-- Embedded interop types expose COM Object results (e.g. IRobotCollection.Get) as dynamic. -->
     <Reference Include="Microsoft.CSharp" />
+    <!-- JSON for the file with the saved connections. -->
+    <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
   <!--
     The calculation engine is compiled in, not referenced. .NET keeps using the first loaded copy of a
