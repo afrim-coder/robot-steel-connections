@@ -30,9 +30,10 @@ public sealed class RobotModelReader
         {
             var bar = (IRobotBar)bars.Get(i);
             if (bar.StartNode != node && bar.EndNode != node) continue;
-            string section = bar.HasLabel(IRobotLabelType.I_LT_BAR_SECTION) == 1
+            // HasLabel is a COM VARIANT_BOOL passed as int: any non-zero value (normally -1) means true.
+            string section = bar.HasLabel(IRobotLabelType.I_LT_BAR_SECTION) != 0
                 ? bar.GetLabelName(IRobotLabelType.I_LT_BAR_SECTION) : "";
-            string material = bar.HasLabel(IRobotLabelType.I_LT_MATERIAL) == 1
+            string material = bar.HasLabel(IRobotLabelType.I_LT_MATERIAL) != 0
                 ? bar.GetLabelName(IRobotLabelType.I_LT_MATERIAL) : "";
             list.Add(new ConnectedBar(bar.Number, section, material, bar.StartNode == node));
         }

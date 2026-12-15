@@ -6,4 +6,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SteelConnections.Core</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
+  </ItemGroup>
 </Project>
