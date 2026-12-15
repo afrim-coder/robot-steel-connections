@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using RobotOM;
@@ -9,10 +10,9 @@ using RobotOM;
 namespace SteelConnections.RobotAddIn;
 
 /// <summary>
-/// Entry point Robot loads from the Add-ins menu. Register with:
-///   regasm /codebase SteelConnections.RobotAddIn.dll   (64-bit regasm, as admin)
-/// then Robot ▸ Add-ins ▸ Add-in Manager ▸ Add "SteelConnections.RobotAddIn".
-/// Signatures checked against Interop.RobotOM from Robot 2027 (40.0.0.12707); loading in Robot not yet tested.
+/// Entry point Robot loads from the Add-Ins menu. Installed with deploy/install-admin.cmd.
+/// Contains no design code: commands go to SteelConnections.RobotApp through <see cref="AppLoader"/>.
+/// The GUID, ProgId and command id are registered on users' PCs and must not change.
 /// </summary>
 [ComVisible(true)]
 [Guid("4E7A3C21-9B5D-4F0E-A1C3-5D2B7E9F1A01")]
@@ -22,6 +22,12 @@ namespace SteelConnections.RobotAddIn;
 public sealed class ConnectionAddIn : IRobotAddIn
 {
     private const int CmdDesignConnection = 1;
+
+    // One loader per Robot session, even if Robot creates the add-in more than once.
+    private static readonly Lazy<AppLoader> Loader = new(() => new AppLoader(
+        Path.GetDirectoryName(typeof(ConnectionAddIn).Assembly.Location)!,
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteelConnections", "current")));
+
     private RobotApplication? _robot;
 
     public bool Connect(RobotApplication robot_app, int add_in_id, bool first_time)
@@ -45,17 +51,7 @@ public sealed class ConnectionAddIn : IRobotAddIn
     public void DoCommand(int cmd_id)
     {
         if (_robot is null) return;
-        try
-        {
-            switch (cmd_id)
-            {
-                case CmdDesignConnection:
-                    // Placeholder until step 2: show what the reader sees at the selected node.
-                    var reader = new RobotModelReader(_robot);
-                    MessageBox.Show(reader.DescribeSelectedNode(), "Steel connections");
-                    break;
-            }
-        }
+        try { Loader.Value.Run(_robot, cmd_id); }
         catch (Exception ex)
         {
             MessageBox.Show(ex.ToString(), "Steel connections: error", MessageBoxButtons.OK, MessageBoxIcon.Error);

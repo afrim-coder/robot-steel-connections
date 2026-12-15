@@ -9,7 +9,8 @@ finds the governing ULS combination for each check, and writes a full PDF calcul
 | Project | Target | Purpose |
 |---|---|---|
 | `src/SteelConnections.Core` | netstandard2.0 | Calculation engine. No Robot dependency. |
-| `src/SteelConnections.RobotAddIn` | net48, x64, COM | Robot add-in: menu command, model reader, UI. |
+| `src/SteelConnections.RobotAddIn` | net48, x64, COM | Small, stable shim that Robot loads. Changing it needs a reinstall by IT. |
+| `src/SteelConnections.RobotApp` | net48, x64 | Model reader, windows, design. Compiles in the Core sources. Can be updated without IT. |
 | `tests/SteelConnections.Core.Tests` | net8.0 | Unit tests against hand calculations and worked examples. |
 
 ## Build (Windows, Robot 2027 installed)
@@ -27,11 +28,17 @@ Override with `-p:RobotExeDir=...` if Robot is installed elsewhere.
 
 1. Embed the type library, which Robot's Add-ins Manager reads from the DLL (repeat after every build):
    `powershell -NoProfile -ExecutionPolicy Bypass -File tools\embed-typelib.ps1 -Dll <path to SteelConnections.RobotAddIn.dll>`
-2. Put the two DLLs next to the scripts in `deploy`, close Robot and run `install-admin.cmd` as administrator.
+2. Put `SteelConnections.RobotAddIn.dll` next to the scripts in `deploy` and `SteelConnections.RobotApp.dll` in an
+   `app` folder there, close Robot and run `install-admin.cmd` as administrator.
    Per-user registration (HKCU) was tried on Robot 2027 and the Add-ins Manager ignored it.
 3. Robot ▸ Add-Ins ▸ Add-ins Manager: browse with `...` to
    `C:\Program Files\SteelConnections\RobotAddIn\SteelConnections.RobotAddIn.dll`, then press **Add**.
 4. Select a node, run **Steel connection design (EN 1993-1-8)...**
+
+## Update without IT
+
+If IT answered Y to user updates, build in Release and run `tools\update-my-addin.ps1`. Robot can stay open.
+The last run is logged in `%LOCALAPPDATA%\SteelConnections\last-run.log`.
 
 ## Status
 

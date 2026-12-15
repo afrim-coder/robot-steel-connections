@@ -1,10 +1,8 @@
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using RobotOM;
 using SteelConnections.Core.Loads;
 
-namespace SteelConnections.RobotAddIn;
+namespace SteelConnections.RobotApp;
 
 /// <summary>Reads the bars meeting at a node and their end forces for every ULS combination.</summary>
 public sealed class RobotModelReader
@@ -15,12 +13,6 @@ public sealed class RobotModelReader
     private IRobotStructure Structure => _robot.Project.Structure;
 
     public sealed record ConnectedBar(int BarNumber, string Section, string Material, bool NodeIsStart);
-
-    public int? SelectedNode()
-    {
-        var sel = Structure.Selections.Get(IRobotObjectType.I_OT_NODE);
-        return sel.Count > 0 ? sel.Get(1) : (int?)null;
-    }
 
     public IReadOnlyList<ConnectedBar> BarsAtNode(int node)
     {
@@ -74,19 +66,30 @@ public sealed class RobotModelReader
         }
     }
 
-    public string DescribeSelectedNode()
+    /// <summary>Reads the node selected in Robot. Changes nothing in the model.</summary>
+    public NodeReport ReadSelectedNode()
     {
-        var node = SelectedNode();
-        if (node is null) return "Select one node in Robot first.";
-        var sb = new StringBuilder($"Node {node}\n\n");
-        foreach (var b in BarsAtNode(node.Value))
-        {
-            sb.AppendLine($"Bar {b.BarNumber}: {b.Section} {b.Material} ({(b.NodeIsStart ? "start" : "end")})");
-            foreach (var f in EndForces(b).Take(5))
-                sb.AppendLine($"   {f.CaseName}: N={f.N / 1e3:0.0} kN  Vz={f.Vz / 1e3:0.0} kN  My={f.My / 1e6:0.0} kNm");
-        }
+        if (_robot.Project.IsActive == 0) return NodeReport.Problem("Open a project in Robot first.");
+        var selection = Structure.Selections.Get(IRobotObjectType.I_OT_NODE);
+        if (selection.Count != 1)
+            return NodeReport.Problem(selection.Count == 0
+                ? "Select one node in Robot, then click \"Read selected node\"."
+                : $"{selection.Count} nodes are selected. Select only one.");
+        int node = selection.Get(1);
+
+        var warnings = new List<string>();
+        var status = Structure.Results.Status;
+        if (status == IRobotResultStatusType.I_RST_NONE)
+            return new NodeReport(node, new NodeReport.Row[0], new[] { "The model has no results. Run the calculation first." });
+        if (status == IRobotResultStatusType.I_RST_OUT_OF_DATE)
+            warnings.Add("The results are out of date. Recalculate before using these forces.");
         if (UlsCombinations().Count == 0)
-            sb.AppendLine("\nNo ULS combinations found. Create EN 1990 combinations first.");
-        return sb.ToString();
+            warnings.Add("No ULS combinations found. Create EN 1990 combinations first.");
+
+        var rows = new List<NodeReport.Row>();
+        foreach (var b in BarsAtNode(node))
+            foreach (var f in EndForces(b))
+                rows.Add(new NodeReport.Row(b.BarNumber, b.NodeIsStart ? "start" : "end", b.Section, b.Material, f));
+        return new NodeReport(node, rows, warnings);
     }
 }

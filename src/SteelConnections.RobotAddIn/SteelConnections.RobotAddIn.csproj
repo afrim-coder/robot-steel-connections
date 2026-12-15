@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Robot Structural Analysis 2027 add-in. Robot loads add-ins as COM objects implementing
-    RobotOM.IRobotAddIn, so this targets .NET Framework 4.8 and is COM-visible.
+    COM shim that Robot loads. Keep it small and stable: changing it means IT has to reinstall.
+    It implements RobotOM.IRobotAddIn and passes commands to SteelConnections.RobotApp.
     Build on Windows with Robot installed; the interop DLL is referenced from Robot's Exe folder.
   -->
   <PropertyGroup>
@@ -10,6 +10,8 @@
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Fixed on purpose: the COM registration names this version. -->
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <RobotExeDir Condition="'$(RobotExeDir)' == ''">C:\Program Files\Autodesk\Robot Structural Analysis Professional 2027\Exe</RobotExeDir>
   </PropertyGroup>
   <ItemGroup>
@@ -17,13 +19,5 @@
       <HintPath>$(RobotExeDir)\Interop.RobotOM.dll</HintPath>
       <EmbedInteropTypes>true</EmbedInteropTypes>
     </Reference>
-    <!-- Embedded interop types expose COM Object results (e.g. IRobotCollection.Get) as dynamic. -->
-    <Reference Include="Microsoft.CSharp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\SteelConnections.Core\SteelConnections.Core.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
   </ItemGroup>
 </Project>

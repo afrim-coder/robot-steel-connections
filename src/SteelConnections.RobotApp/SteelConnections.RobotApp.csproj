@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The part of the add-in that changes: model reader, windows, design and reports.
+    Loaded by the small SteelConnections.RobotAddIn shim, so it can be updated without re-registering.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RobotExeDir Condition="'$(RobotExeDir)' == ''">C:\Program Files\Autodesk\Robot Structural Analysis Professional 2027\Exe</RobotExeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Interop.RobotOM">
+      <HintPath>$(RobotExeDir)\Interop.RobotOM.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+    </Reference>
+    <!-- Embedded interop types expose COM Object results (e.g. IRobotCollection.Get) as dynamic. -->
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+  <!--
+    The calculation engine is compiled in, not referenced. .NET keeps using the first loaded copy of a
+    referenced library with the same version, so after an update without restarting Robot a separate
+    Core.dll would silently keep the old formulas.
+  -->
+  <ItemGroup>
+    <Compile Include="..\SteelConnections.Core\**\*.cs" Exclude="..\SteelConnections.Core\bin\**;..\SteelConnections.Core\obj\**"
+             Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
+  </ItemGroup>
+</Project>
