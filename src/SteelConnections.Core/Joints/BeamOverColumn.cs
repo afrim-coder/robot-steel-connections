@@ -13,9 +13,10 @@ public sealed record SectionSize(string Name, SectionShape Shape, double H, doub
 /// <summary>
 /// A bar meeting the node. Dx, Dy, Dz is the unit vector pointing from the node along the bar, z up.
 /// Forces are Robot's end forces at the node, one set per ULS combination.
+/// Zx, Zy are the horizontal components of the bar's local z axis (needed for columns only).
 /// </summary>
 public sealed record JointMember(int Bar, bool NodeIsStart, double Dx, double Dy, double Dz,
-    SectionSize Section, string Material, IReadOnlyList<ForceSet> Forces);
+    SectionSize Section, string Material, IReadOnlyList<ForceSet> Forces, double Zx = 0, double Zy = 0);
 
 /// <summary>Forces on the joint for one combination. N and N·mm. Moments and shears keep Robot's signs.</summary>
 public sealed record BeamOverColumnForces(string CaseName, double ColumnCompression,

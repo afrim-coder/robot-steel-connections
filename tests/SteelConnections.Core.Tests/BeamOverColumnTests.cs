@@ -1,4 +1,6 @@
 using SteelConnections.Core.Joints;
+using SteelConnections.Core.Codes;
+using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Loads;
 using Xunit;
 
@@ -28,6 +30,31 @@ public class BeamOverColumnTests
         Assert.Equal(488.430e3, f.ColumnCompression, 0);
         Assert.Equal(278.207e3, f.BeamVzMax, 0);
         Assert.Equal(182.469e6, f.BeamMyMax, 0);
+    }
+
+    [Theory]
+    [InlineData(0, 1, 2.2e3, 6.661e6, 0, 120)]   // local z along the beam (as in the model): My bends in the beam's plane
+    [InlineData(1, 0, 0, 0, 6.661e6, 80)]        // local y along the beam: My bends across it
+    public void Maps_column_axes_to_the_beam(double zx, double zy, double vx, double mInPlane, double mAcross, double depthAlongBeam)
+    {
+        var rhs = new SectionSize("RHS 120x80x8", SectionShape.Box, 120, 80, 8, 8, 0);
+        var col = Bar(11, false, 0, 0, -1, rhs, -488.430, -2.2, -6.661) with { Zx = zx, Zy = zy };
+        var input = CapPlateInput.TryCreate(BeamOverColumn.TryCreate(new[] { col, Left, Right }, out _)!, out _)!;
+        var f = Assert.Single(input.Forces);
+        Assert.Equal(-488.430e3, f.NColumn, 0);
+        Assert.Equal(vx, System.Math.Abs(f.Vx), 0);
+        Assert.Equal(mInPlane, System.Math.Abs(f.MAboutY), 0);
+        Assert.Equal(mAcross, System.Math.Abs(f.MAboutX), 0);
+        Assert.Equal(depthAlongBeam, input.Members.Column.H);
+        Assert.Equal(182.469e6, f.MBeam, 0);
+    }
+
+    [Fact]
+    public void Refuses_a_turned_column()
+    {
+        var col = Column with { Zx = 0.7071, Zy = 0.7071 };
+        Assert.Null(CapPlateInput.TryCreate(BeamOverColumn.TryCreate(new[] { col, Left, Right }, out _)!, out var reason));
+        Assert.Contains("angle", reason);
     }
 
     [Fact]

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using RobotOM;
+using SteelConnections.Core.Codes;
+using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 
@@ -100,7 +102,10 @@ public sealed class RobotModelReader
         }
         var joint = BeamOverColumn.TryCreate(members, out string reason);
         if (joint != null) warnings.AddRange(joint.Warnings);
-        return new NodeReport(node, rows, warnings, joint, reason);
+        CapPlateDesign? design = null;
+        if (joint != null && CapPlateInput.TryCreate(joint, out reason) is { } input)
+            design = CapPlateDesigner.Design(input.Members, input.Forces, NationalAnnex.Netherlands);
+        return new NodeReport(node, rows, warnings, joint, reason, design);
     }
 
     private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)
@@ -110,7 +115,25 @@ public sealed class RobotModelReader
         var there = (IRobotNode)Structure.Nodes.Get(b.NodeIsStart ? bar.EndNode : bar.StartNode);
         double dx = there.X - here.X, dy = there.Y - here.Y, dz = there.Z - here.Z;
         double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        return new JointMember(b.BarNumber, b.NodeIsStart, dx / len, dy / len, dz / len, Size(bar, b.Section), b.Material, forces);
+        dx /= len; dy /= len; dz /= len;
+        int toEnd = b.NodeIsStart ? 1 : -1;
+        var (zx, zy) = LocalZ(bar, dx * toEnd, dy * toEnd, dz * toEnd);
+        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy);
+    }
+
+    /// <summary>
+    /// Horizontal part of the bar's local z axis. Local x must match the bar direction (start to end),
+    /// which tells whether Robot's matrix holds the axes in its rows or its columns.
+    /// Returns (0, 0) if neither fits; the design then refuses the joint instead of guessing.
+    /// </summary>
+    private static (double, double) LocalZ(IRobotBar bar, double x, double y, double z)
+    {
+        bar.GetLocalMtx(out double m00, out double m01, out double m02, out double m10, out double m11, out double m12,
+            out double m20, out double m21, out double m22);
+        bool Near(double a, double b, double c) => Math.Abs(a - x) + Math.Abs(b - y) + Math.Abs(c - z) < 0.01;
+        if (Near(m00, m01, m02)) return (m20, m21);
+        if (Near(m00, m10, m20)) return (m02, m12);
+        return (0, 0);
     }
 
     /// <summary>Section dimensions in mm. Robot stores them in metres.</summary>
@@ -123,11 +146,17 @@ public sealed class RobotModelReader
         double h = Mm(IRobotBarSectionDataValue.I_BSDV_D), b = Mm(IRobotBarSectionDataValue.I_BSDV_BF),
             tw = Mm(IRobotBarSectionDataValue.I_BSDV_TW), tf = Mm(IRobotBarSectionDataValue.I_BSDV_TF),
             r = Mm(IRobotBarSectionDataValue.I_BSDV_RA);
-        // Robot has many shape codes per family (IPE, HEA, HEB, ...), so match on the code's name.
-        string shape = data.ShapeType.ToString().Replace("I_BSST_", "");
-        var kind = shape.StartsWith("HE") || shape.StartsWith("IPE") ? SectionShape.ISection
-            : shape == "BOX" || shape == "TCAR" || shape == "TREC" ? SectionShape.Box
-            : SectionShape.Other;
+        // Compare values, not names: Robot gives some shapes two names (BOX and USER_BOX are both 91).
+        var kind = data.ShapeType switch
+        {
+            IRobotBarSectionShapeType.I_BSST_HEA or IRobotBarSectionShapeType.I_BSST_HEAA or IRobotBarSectionShapeType.I_BSST_HEB
+                or IRobotBarSectionShapeType.I_BSST_HEC or IRobotBarSectionShapeType.I_BSST_HEM or IRobotBarSectionShapeType.I_BSST_HER
+                or IRobotBarSectionShapeType.I_BSST_IPE or IRobotBarSectionShapeType.I_BSST_IPEA or IRobotBarSectionShapeType.I_BSST_IPEO
+                or IRobotBarSectionShapeType.I_BSST_IPER or IRobotBarSectionShapeType.I_BSST_IPEV => SectionShape.ISection,
+            IRobotBarSectionShapeType.I_BSST_BOX or IRobotBarSectionShapeType.I_BSST_TCAR or IRobotBarSectionShapeType.I_BSST_TREC => SectionShape.Box,
+            _ => SectionShape.Other,
+        };
+        if (h <= 0 || b <= 0 || tw <= 0 || tf <= 0) kind = SectionShape.Other;
         return new SectionSize(name, kind, h, b, tw, tf, r);
     }
 }

@@ -21,7 +21,7 @@ public class CapPlateTests
         new("2: ULS 1.35 DL1", NColumn: -488.4e3, Vx: 2.2e3, Vy: 0, MAboutY: 6.7e6, MAboutX: 0, MBeam: 182.5e6);
 
     [Fact] public void HEA200_plastic_modulus_matches_tables() =>
-        Assert.Equal(429.5e3, HEA200.WplY, -2);   // tables: 429.5 cm³
+        Assert.Equal(429.5e3, HEA200.WplY, tolerance: 50);   // tables: 429.5 cm³
 
     [Fact] public void HEA200_web_transverse_resistance_hand_calc()
     {
