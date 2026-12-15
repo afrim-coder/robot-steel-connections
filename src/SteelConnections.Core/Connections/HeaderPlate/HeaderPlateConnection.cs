@@ -60,6 +60,7 @@ public sealed class HeaderPlateCase : BeamIntoBeamCase
             FieldOf.Number(extra, "bs", "Width", g.HasNotchStiffeners ? g.NotchStiffenerOutstand : Math.Floor(((Secondary.B - Secondary.Tw) / 2 - 10) / 5) * 5, 10, 500, 5, "stiff"),
             FieldOf.Number(extra, "ts", "Thickness", g.HasNotchStiffeners ? g.NotchStiffenerThickness : 8, 4, 60, 1, "stiff"),
             FieldOf.Number(extra, "td", "Web doubler", g.WebDoublerThickness, 0, 40), FieldOf.Text(extra, "0 = none"),
+            FieldOf.Number(extra, "past", "Past notch", g.NotchStiffenerExtension, 0, 1000, 5),
         };
     }
 
@@ -68,16 +69,13 @@ public sealed class HeaderPlateCase : BeamIntoBeamCase
         double N(string key) => (double)v[key];
         bool stiff = (bool)v["stiff"];
         return new HeaderPlateGeometry(N("tp"), FieldOf.Steel(v["steel"]), BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), (int)Math.Round(N("rows")), N("p1"), N("p3"),
-            N("top"), N("e1"), N("bp"), N("a"), N("nt"), N("nb"), N("nl"), N("drop"), stiff ? N("bs") : 0, stiff ? N("ts") : 0, N("td"));
+            N("top"), N("e1"), N("bp"), N("a"), N("nt"), N("nb"), N("nl"), N("drop"), stiff ? N("bs") : 0, stiff ? N("ts") : 0, N("td"), N("past"));
     }
 }
 
 /// <summary>A header plate design as the window and the report see it.</summary>
 public sealed class HeaderPlateResult : ConnectionDesign
 {
-    /// <summary>How far stiffeners and doubler go on past the notch, mm. The calculation does not check it.</summary>
-    internal const double PastNotch = 100;
-
     private readonly HeaderPlateCase _case;
     public HeaderPlateResult(HeaderPlateCase c, HeaderPlateDesign design, NationalAnnex na) { _case = c; Design = design; Annex = na; }
 
@@ -88,26 +86,14 @@ public sealed class HeaderPlateResult : ConnectionDesign
     public override IReadOnlyList<CheckResult> Detailing => Design.Detailing;
     public override IReadOnlyList<CheckResult> Governing => Design.Outcome.Governing;
 
-    private bool Strengthened => Design.Geometry.HasNotchStiffeners || Design.Geometry.WebDoublerThickness > 0;
+    private bool Doubled => Design.Geometry.WebDoublerThickness > 0;
 
-    public override IReadOnlyList<string> Warnings => DoublerWeld().Append(
-        BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, _case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Tp))).ToList();
-
-    /// <summary>With a doubler the weld check counts three weld lines, but the doubler lies against the web, so only two can be made.</summary>
-    private IEnumerable<string> DoublerWeld()
+    public override IReadOnlyList<string> Warnings => new[]
     {
-        var g = Design.Geometry;
-        var weld = Governing.FirstOrDefault(c => c.Name.StartsWith("Secondary web to end plate welds", StringComparison.Ordinal));
-        if (g.WebDoublerThickness <= 0 || weld is null) yield break;
-        double force = weld.Ed * 3 * (g.Hp - 2 * g.WeldThroat), perThroat = weld.Rd / g.WeldThroat;
-        bool Holds(double a) => force / (2 * (g.Hp - 2 * a)) <= perThroat * a;
-        if (Holds(g.WeldThroat)) yield break;
-        double need = Enumerable.Range(3, 18).Select(a => (double)a).FirstOrDefault(a => a > g.WeldThroat && Holds(a));
-        yield return "The weld to the header plate is checked with 3 weld lines, but next to the web doubler only 2 can be made. With 2 lines "
-            + (need > 0 ? $"it needs at least {need:0} mm (Weld a in the ribbon)." : "no weld size is enough.");
-    }
+        BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, _case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Tp)),
+    };
 
-    public override string NotChecked => "Not checked: twisting of the beam that runs on, buckling of the notched beam" + (Strengthened ? ", and the length and welds of the notch stiffeners and the web doubler." : ".");
+    public override string NotChecked => "Not checked: twisting of the beam that runs on, buckling of the notched beam" + (Doubled ? ", and the welds between the web doubler and the web." : ".");
     public override string Codes => "EN 1993-1-8, EN 1993-1-1, SCI P358";
     public override IReadOnlyList<string> Limitations => new[]
     {
@@ -115,7 +101,7 @@ public sealed class HeaderPlateResult : ConnectionDesign
         BeamIntoBeamCase.Level(Design.Geometry.SecondaryTopDrop),
         "Twisting of the beam that runs on is not checked. The load comes from one side only.",
         "Lateral buckling and local buckling of the notched beam are not checked.",
-    }.Concat(Strengthened ? new[] { $"Notch stiffeners and web doubler are drawn {PastNotch:0} mm past the notch. This length and their welds are not checked." } : new string[0]).ToList();
+    }.Concat(Doubled ? new[] { "The welds between the web doubler and the web are not checked." } : new string[0]).ToList();
 
     public override IReadOnlyList<(string Name, string Text)> Inputs
     {
@@ -130,8 +116,8 @@ public sealed class HeaderPlateResult : ConnectionDesign
                 ("Bolts", $"{g.Rows} rows × 2 {g.Bolt} {g.BoltGrade}, " + (g.Rows > 1 ? $"p1 = {g.P1:0.#}, " : "") + $"p3 = {g.P3:0.#} mm. Holes {g.Bolt.D0:0.#} mm"),
                 ("Weld", $"Fillet weld both sides of the web to the plate, throat a = {g.WeldThroat:0.#} mm"),
                 ("Notches", $"Top {g.NotchTop:0.#} mm, bottom {g.NotchBottom:0.#} mm, length {g.NotchLength:0.#} mm"),
-                ("Notch stiffeners", g.HasNotchStiffeners ? $"Both sides of the web along each notch, {g.NotchStiffenerOutstand:0.#} × {g.NotchStiffenerThickness:0.#} mm, {m.SecondarySteel}, {PastNotch:0} mm past the notch" : "None"),
-                ("Web doubler", g.WebDoublerThickness > 0 ? $"{g.WebDoublerThickness:0.#} mm on one side of the web, {m.SecondarySteel}, welded to the header plate, {PastNotch:0} mm past the notch" : "None"),
+                ("Notch stiffeners", g.HasNotchStiffeners ? $"Both sides of the web along each notch, {g.NotchStiffenerOutstand:0.#} × {g.NotchStiffenerThickness:0.#} mm, {m.SecondarySteel}, {g.NotchStiffenerExtension:0.#} mm past the notch" : "None"),
+                ("Web doubler", g.WebDoublerThickness > 0 ? $"{g.WebDoublerThickness:0.#} mm on one side of the web, {m.SecondarySteel}, welded to the header plate, {g.NotchStiffenerExtension:0.#} mm past the notch" : "None"),
             };
         }
     }

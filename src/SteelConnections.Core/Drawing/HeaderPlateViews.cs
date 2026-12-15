@@ -20,7 +20,7 @@ public static class HeaderPlateViews
         ("Detailing: plate", Part.Plate), ("Detailing: ductility", Part.Plate), ("Detailing: top notch", Part.Secondary), ("Detailing: bottom notch", Part.Secondary),
         ("Detailing: notch", Part.Secondary), ("Detailing: e", Part.Plate | Part.Bolts), ("Detailing: ", Part.Bolts),
         ("Bolt group", Part.Bolts), ("Bearing on the end plate", Part.Plate), ("Bearing on the primary", Part.Primary), ("End plate", Part.Plate),
-        ("Secondary web to end plate", Part.Weld), ("Secondary", Part.Secondary), ("Notched secondary", Part.Secondary), ("Primary", Part.Primary),
+        ("Secondary web to end plate", Part.Weld), ("Secondary", Part.Secondary), ("Notched secondary", Part.Secondary), ("Notch stiffener", Part.Secondary), ("Primary", Part.Primary),
     };
     private static Part Failing(HeaderPlateDesign d) => d.Detailing.Concat(d.Outcome.Governing).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
@@ -30,7 +30,7 @@ public static class HeaderPlateViews
     /// <summary>End of the notch, of the strengthening, and of the beam as drawn.</summary>
     private static (double Notch, double Past, double Far) Lengths(HeaderPlateGeometry g)
     {
-        double notch = g.Tp + g.NotchLength, past = notch + HeaderPlateResult.PastNotch;
+        double notch = g.Tp + g.NotchLength, past = notch + g.NotchStiffenerExtension;
         return (notch, past, (Strengthened(g) ? past : Math.Max(notch, 100)) + 60);
     }
     private static bool Strengthened(HeaderPlateGeometry g) => g.HasNotchStiffeners || g.WebDoublerThickness > 0;
@@ -98,7 +98,7 @@ public static class HeaderPlateViews
 
         double bottom = Math.Min(lift - p.H, -s.H), left = mid - p.B / 2;
         if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Tp, notch, bottom - 2 * t, bottom, $"{g.NotchLength:0.#}");
-        if (Strengthened(g)) v.DimH(notch, past, bottom - 2 * t, bottom, $"{HeaderPlateResult.PastNotch:0}");
+        if (Strengthened(g)) v.DimH(notch, past, bottom - 2 * t, bottom, $"{g.NotchStiffenerExtension:0.#}");
         if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
         v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
         if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");

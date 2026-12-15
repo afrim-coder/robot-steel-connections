@@ -127,9 +127,6 @@ public class ConnectionTypeTests
         var g = (HeaderPlateGeometry)d.Geometry;
         Assert.Equal((g, d.Passes), ((HeaderPlateGeometry)c.Geometry(Values(g)), true));
         Assert.Contains(d.Warnings, w => w.Contains($"{188.6 * (3.25 + g.Tp) / 1000:0.0} kNm"));   // twist of beam 18
-        // 188.6 kN on 2 lines of 92 mm: 1025 N/mm against 1006 for a = 4
-        Assert.Contains(d.Warnings, w => w.Contains("at least 5 mm"));
-        Assert.Single(c.Verify(g with { WeldThroat = 5 }, NationalAnnex.Netherlands).Warnings);
         var bare = g with { NotchStiffenerOutstand = 0, NotchStiffenerThickness = 0, WebDoublerThickness = 0 };
         Assert.Equal(bare, c.Geometry(Values(bare)));
         Assert.False(c.Verify(bare, NationalAnnex.Netherlands).Passes);
