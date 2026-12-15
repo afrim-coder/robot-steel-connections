@@ -201,7 +201,7 @@ public static class ConnectionReport
 
         s.AddParagraph("4. Design forces at the node", StyleNames.Heading1);
         var forces = d.Case.Forces;
-        s.AddParagraph($"Read from Robot for each ULS combination ({forces.Rows.Count}). {forces.Note}");
+        s.AddParagraph($"Read from Robot for each ULS combination ({d.Case.CaseNames.Count}). {forces.Note}");
         int n = forces.Columns.Count - 1;
         var f = Table(s, new[] { 44.0 }.Concat(Enumerable.Repeat(126.0 / n, n)).ToArray());
         Head(f, forces.Columns.ToArray());

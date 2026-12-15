@@ -16,7 +16,7 @@ public static class CapPlateViews
     /// <param name="above">The column stands on the beam: the same drawing upside down.</param>
     public static IReadOnlyList<View> All(CapPlateDesign d, bool above = false) => new[]
     {
-        Plan(d, above ? "Plan of the plate on the beam (beam below shown as lines)" : "Plan of cap plate (beam above shown as lines)"),
+        Plan(d, above ? "Plan of the plate on top of the beam" : "Plan of cap plate (beam above shown as lines)"),
         Elevation(d, above), Section(d, above),
     };
 
