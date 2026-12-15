@@ -123,10 +123,13 @@ public static class HeaderPlateChecks
             $"Ant = {antBt:0} mm², Anv = {anvBt:0} mm²", v, fuP * antBt / na.GammaM2 + fyP * anvBt / (Math.Sqrt(3) * na.GammaM0), "N");
 
         // ---- Secondary web at the end plate (only the welded depth hp carries the shear) and its welds
+        // A web doubler (if any) runs from the notch to the end plate and is welded to it, so it adds to this shear area.
+        double tShear = sec.Tw + g.WebDoublerThickness;
         yield return new CheckResult("Secondary web shear at the end plate", "EN 1993-1-1 §6.2.6 (SCI P358)",
-            "VRd = hp · tw2 · fy / (√3 · γM0)", $"{hp:0} · {sec.Tw:0.#} · {fyW:0} / √3", v, hp * sec.Tw * fyW / (Math.Sqrt(3) * na.GammaM0), "N");
+            "VRd = hp · (tw2 + td) · fy / (√3 · γM0)", $"{hp:0} · {tShear:0.#} · {fyW:0} / √3", v, hp * tShear * fyW / (Math.Sqrt(3) * na.GammaM0), "N");
         var weld = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, g.Tp), na);
-        double lw = 2 * (hp - 2 * g.WeldThroat);
+        // Without doubler: web welded both sides. With doubler: web far side + doubler both sides = 3 weld lines.
+        double lw = (g.WebDoublerThickness > 0 ? 3 : 2) * (hp - 2 * g.WeldThroat);
         yield return Rename(weld.Simplified(Math.Sqrt(v * v + f.N * f.N) / lw, g.WeldThroat), "Secondary web to end plate welds");
 
         // ---- Notched secondary: shear and bending at the end of the notch (lever = tp + notch length)
