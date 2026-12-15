@@ -35,6 +35,21 @@ public static class TStub
     }
 
     /// <summary>
+    /// T-stub with separate effective lengths for mode 1 (ℓeff,1 = min(ℓeff,cp, ℓeff,nc)) and mode 2 (ℓeff,2 = ℓeff,nc),
+    /// EN 1993-1-8 Table 6.2. Returns the resistance in N and the governing mode.
+    /// </summary>
+    public static (double Rd, string Mode) Resistance(double leff1, double leff2, double tf, double fy, double m, double e,
+        double ftRdTotal, NationalAnnex na)
+    {
+        double n = Math.Min(e, 1.25 * m);
+        double f1 = 4 * (0.25 * leff1 * tf * tf * fy / na.GammaM0) / m;
+        double f2 = (2 * (0.25 * leff2 * tf * tf * fy / na.GammaM0) + n * ftRdTotal) / (m + n);
+        double f3 = ftRdTotal;
+        double rd = Math.Min(f1, Math.Min(f2, f3));
+        return (rd, rd == f1 ? "mode 1" : rd == f2 ? "mode 2" : "mode 3");
+    }
+
+    /// <summary>
     /// Prying force Q per bolt (one bolt each side of the T-stub web). EN 1993-1-8 §3.11 asks for it but gives no formula.
     /// Q is the larger of two values:
     ///   elastic flange, clamped at the web, on a stiff bolt and a support at n:  Q = Ft · 3m² / (2n·(3m + n)),
