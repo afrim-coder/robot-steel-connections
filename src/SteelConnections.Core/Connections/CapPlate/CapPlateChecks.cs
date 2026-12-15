@@ -106,7 +106,11 @@ public static class CapPlateChecks
         double iX = 2 * col.H * Math.Pow(col.B / 2, 2) + 2 * Math.Pow(col.B, 3) / 12;  // bending across
         double wY = iY / (col.H / 2), wX = iX / (col.B / 2);
         double nForWeld = f.NColumn > 0 ? f.NColumn : (g.ContactBearing ? 0 : -f.NColumn);
-        double fPerp = nForWeld / L + Math.Abs(f.MAboutY) / wY + Math.Abs(f.MAboutX) / wX;
+        // Moments come in beam axes; with a skewed beam turn them into the column's axes (upper bound, signs unknown).
+        double cs = Math.Cos(g.SkewDeg * Math.PI / 180), sn = Math.Abs(Math.Sin(g.SkewDeg * Math.PI / 180));
+        double mColY = Math.Abs(f.MAboutY) * cs + Math.Abs(f.MAboutX) * sn;
+        double mColX = Math.Abs(f.MAboutY) * sn + Math.Abs(f.MAboutX) * cs;
+        double fPerp = nForWeld / L + mColY / wY + mColX / wX;
         double fPar = Math.Sqrt(f.Vx * f.Vx + f.Vy * f.Vy) / L;
         double fw = Math.Sqrt(fPerp * fPerp + fPar * fPar);
         yield return Rename(weld.Simplified(fw, g.ColumnWeldThroat), "Column to cap plate weld");
