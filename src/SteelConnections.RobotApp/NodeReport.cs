@@ -4,11 +4,13 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Fem;
 using SteelConnections.Reporting;
 
 namespace SteelConnections.RobotApp;
@@ -33,9 +35,43 @@ public sealed class NodeReport
     /// <summary>Checks the user's geometry against the same forces.</summary>
     public void Check(CapPlateGeometry geometry)
     {
+        Fem = null;
         if (_input != null) Design = CapPlateDesigner.Verify(_input.Members, geometry, _input.Forces, NationalAnnex.Netherlands);
     }
-    public void ResetDesign() => Design = Proposed;
+    public void ResetDesign() { Design = Proposed; Fem = null; }
+
+    /// <summary>FEM result of the design on screen, or null.</summary>
+    public CapPlateFemResult? Fem { get; set; }
+    /// <summary>Reads the bar forces at the FEM model's cuts: combination, beam half length and column length in mm.</summary>
+    public Func<string, double, double, CapPlateFemLoads>? ReadCuts { get; set; }
+    /// <summary>Lengths of the shorter beam part and the column, mm.</summary>
+    public (double Beam, double Column) BarLengths { get; set; }
+    public IEnumerable<string> CaseNames => _input?.Forces.Select(f => f.CaseName) ?? new string[0];
+    public string GoverningCase => Design?.CriticalConnectionCheck?.GoverningCombination ?? CaseNames.FirstOrDefault() ?? "";
+
+    /// <summary>Reads the loads from Robot and returns the calculation, which can run on another thread.</summary>
+    public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName)
+    {
+        if (Design is null || ReadCuts is null) throw new InvalidOperationException("There is no connection to calculate.");
+        string ccx = CalculixRunner.DefaultPath;
+        if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
+        var (members, geometry) = (Design.Members, Design.Geometry);
+        var size = CapPlateFem.Size(members, geometry, BarLengths.Beam, BarLengths.Column);
+        var loads = ReadCuts(caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(members, geometry, size));
+        return (progress, cancel) =>
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SteelConnections", "fem-" + Guid.NewGuid().ToString("N"));
+            try { return CapPlateFem.Run(members, geometry, size, loads, ccx, dir, progress, cancel); }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } }
+        };
+    }
+
+    public string FemText() => Fem is null
+        ? Design is null ? "" : "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
+        : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
+          + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";
+
+    public IEnumerable<(string[] Cells, bool Passes)> FemRows() => Fem is null ? Enumerable.Empty<(string[], bool)>() : CapPlateReport.FemRows(Fem);
     private bool Edited => Design?.Geometry != Proposed?.Geometry;
 
     /// <summary>Project data for the PDF, read together with the forces.</summary>
@@ -51,7 +87,7 @@ public sealed class NodeReport
         int plus = version.IndexOf('+');   // version+git commit
         if (plus >= 0) version = version.Substring(0, plus) + ", commit " + version.Substring(plus + 1, Math.Min(7, version.Length - plus - 1));
         CapPlateReport.Save(path, Design, _input.Forces, new ReportInfo(ProjectName, ModelFile, Node.Value,
-            $"{Joint.BeamA.Bar}, {Joint.BeamB.Bar}", Joint.Column.Bar, DateTime.Now, RobotVersion, version, Environment.UserName, Edited, Warnings));
+            $"{Joint.BeamA.Bar}, {Joint.BeamB.Bar}", Joint.Column.Bar, DateTime.Now, RobotVersion, version, Environment.UserName, Edited, Warnings), Fem);
     }
 
     public string PdfFileName()
@@ -112,12 +148,12 @@ public sealed class NodeReport
         foreach (var c in Design.Outcome.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing).OrderBy(c => c.Passes))
         {
             var (ed, rd, unit) = CheckFormat.Values(c);
-            yield return (new[] { c.Name, ed, rd, unit, c.Utilization.ToString("0.00"),
-                c.Passes ? "OK" : "FAILS", c.GoverningCombination ?? "", c.Clause, c.Formula + "  |  " + c.Substitution }, c.Passes);
+            yield return (new[] { c.Name, c.Utilization.ToString("0.00"), c.Passes ? "OK" : "FAILS", ed, rd, unit,
+                c.GoverningCombination ?? "", c.Clause, c.Formula + "  |  " + c.Substitution }, c.Passes);
         }
     }
 
-    public static readonly string[] CheckColumns = { "Check", "Design value", "Resistance", "Unit", "Utilization", "Result", "Combination", "Clause", "Calculation" };
+    public static readonly string[] CheckColumns = { "Check", "Utilization", "Result", "Design value", "Resistance", "Unit", "Combination", "Clause", "Calculation" };
 
     private static string Size(SectionSize s) => $"{s.Name} (h {s.H:0.#}, b {s.B:0.#}, tw {s.Tw:0.#}, tf {s.Tf:0.#}, r {s.R:0.#} mm)";
 

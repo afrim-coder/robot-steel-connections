@@ -14,6 +14,9 @@ public sealed class FrdResults
     /// <summary>Block name (DISP, STRESS, TOSTRAIN, PE, ...) → node → components.</summary>
     public Dictionary<string, Dictionary<int, double[]>> Blocks { get; } = new();
 
+    /// <summary>Displacements of every increment, by load factor (step time).</summary>
+    public SortedDictionary<double, Dictionary<int, double[]>> Displacements { get; } = new();
+
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     public static FrdResults Parse(TextReader reader)
@@ -23,9 +26,15 @@ public sealed class FrdResults
         string? block = null;
         Dictionary<int, double[]>? current = null;
         bool inNodes = false;
+        double time = 0;
         while ((line = reader.ReadLine()) != null)
         {
             if (line.StartsWith("    2C")) { inNodes = true; continue; }
+            if (line.StartsWith("  100C") && line.Length >= 24)
+            {
+                double.TryParse(line.Substring(12, 12), NumberStyles.Float, Inv, out time);
+                continue;
+            }
             if (line.StartsWith(" -4"))
             {
                 block = line.Substring(3).Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)[0];
@@ -35,6 +44,7 @@ public sealed class FrdResults
             if (line.StartsWith(" -3"))
             {
                 if (block != null && current != null) r.Blocks[block] = current;
+                if (block == "DISP" && current != null) r.Displacements[time] = current;
                 block = null; current = null; inNodes = false;
                 continue;
             }
@@ -65,6 +75,9 @@ public sealed class DatResults
     /// <summary>Table title keyword (peeq, stresses, forces) and set → rows of numbers.</summary>
     public Dictionary<(string What, string Set), List<double[]>> Tables { get; } = new();
 
+    /// <summary>The same tables for every increment, by load factor (step time).</summary>
+    public SortedDictionary<double, Dictionary<(string What, string Set), List<double[]>>> ByTime { get; } = new();
+
     private static readonly Regex Header = new(@"^\s*(\w[\w ]*?)\s*\(.*\)\s*for set (\S+) and time\s+(\S+)", RegexOptions.IgnoreCase);
 
     public static DatResults Parse(TextReader reader)
@@ -80,6 +93,11 @@ public sealed class DatResults
                 var key = (h.Groups[1].Value.Trim().ToLowerInvariant(), h.Groups[2].Value.ToUpperInvariant());
                 current = new List<double[]>();
                 r.Tables[key] = current; // later times overwrite earlier ones
+                if (double.TryParse(h.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double time))
+                {
+                    if (!r.ByTime.TryGetValue(time, out var tables)) r.ByTime[time] = tables = new();
+                    tables[key] = current;
+                }
                 continue;
             }
             if (current == null || string.IsNullOrWhiteSpace(line)) continue;

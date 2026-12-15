@@ -14,7 +14,8 @@ public readonly record struct Pt(double X, double Y);
 
 public abstract record Primitive;
 /// <param name="Light">0..1 brightness, used by the 3D view.</param>
-public sealed record Polygon(IReadOnlyList<Pt> Points, Tone Fill, Stroke Stroke, double Light = 1) : Primitive;
+/// <param name="Colour">Red, green, blue as 0xRRGGBB, instead of the colour of the tone. Used for FEM results.</param>
+public sealed record Polygon(IReadOnlyList<Pt> Points, Tone Fill, Stroke Stroke, double Light = 1, int? Colour = null) : Primitive;
 public sealed record Line(Pt A, Pt B, Stroke Stroke) : Primitive;
 public sealed record Circle(Pt Centre, double Radius, Tone Fill, Stroke Stroke) : Primitive;
 /// <param name="Anchor">-1 text starts at the point, 0 centred, 1 ends at the point.</param>
@@ -25,7 +26,7 @@ public sealed record Label(Pt At, string Text, int Anchor, double Size, bool Ver
 public sealed record View(string Title, IReadOnlyList<Primitive> Primitives, double MinX, double MinY, double MaxX, double MaxY);
 
 /// <summary>Collects primitives and keeps the extents.</summary>
-internal sealed class ViewBuilder
+public sealed class ViewBuilder
 {
     private readonly List<Primitive> _items = new();
     private double _x0 = double.MaxValue, _y0 = double.MaxValue, _x1 = double.MinValue, _y1 = double.MinValue;

@@ -13,14 +13,17 @@ public sealed record NodalLoad(double Fx, double Fy, double Fz, double Mx, doubl
     public static NodalLoad Zero { get; } = new(0, 0, 0, 0, 0, 0);
 }
 
-public sealed record FemLoadCase(string Name, NodalLoad BeamNeg, NodalLoad BeamPos, double LoadFactor = 1.0);
+/// <param name="LineNeg">Total line load on the beam between the column and the cut at x = −Ls (forces only).</param>
+/// <param name="LinePos">The same for x = +Ls. Both act on the top flange above the web.</param>
+public sealed record FemLoadCase(string Name, NodalLoad BeamNeg, NodalLoad BeamPos, double LoadFactor = 1.0,
+    NodalLoad? LineNeg = null, NodalLoad? LinePos = null);
 
-public sealed record FemMaterials(SteelGrade Plate, double PlateT, SteelGrade Beam, double BeamT,
-    SteelGrade Column, double ColumnT, double BoltRadius);
+public sealed record FemMaterials(SteelGrade Plate, double PlateT, SteelGrade Beam, double BeamT, SteelGrade Column, double ColumnT);
 
 /// <summary>
-/// Writes a CalculiX input deck: S4 shells, B31 bolts, GAPUNI contact, rigid bodies, bilinear
-/// elastic-plastic steel (EN 1993-1-5 Annex C.6: hardening slope E/1000), one nonlinear static step.
+/// Writes a CalculiX input deck: C3D8I solids, GAPUNI contact, elastic-plastic steel (EN 1993-1-5
+/// Annex C.6: hardening slope E/1000), one nonlinear static step. The column end is fixed node by node
+/// and the beam end forces are spread over the cut section.
 /// </summary>
 public static class CalculixDeck
 {
@@ -43,32 +46,16 @@ public static class CalculixDeck
 
         foreach (var grp in m.Elements.GroupBy(e => (e.Kind, e.Set)))
         {
-            string type = grp.Key.Kind switch
-            {
-                ElementKind.Shell4 => "S4",
-                ElementKind.Beam2 => "B31",
-                ElementKind.Gap => "GAPUNI",
-                _ => throw new NotSupportedException()
-            };
-            sb.AppendLine($"*ELEMENT, TYPE={type}, ELSET={grp.Key.Set}");
+            sb.AppendLine($"*ELEMENT, TYPE={(grp.Key.Kind == ElementKind.Gap ? "GAPUNI" : "C3D8I")}, ELSET={grp.Key.Set}");
             foreach (var e in grp) sb.AppendLine($"{e.Id}, {string.Join(", ", e.Nodes)}");
         }
-
-        var shellSets = m.ShellSections.Select(s => s.ElementSet).Distinct().ToList();
-        sb.AppendLine("*ELSET, ELSET=SHELLS");
-        foreach (var chunk in Chunk(shellSets, 8)) sb.AppendLine(string.Join(", ", chunk));
-
-        foreach (var ns in m.NodeSets)
-        {
-            sb.AppendLine($"*NSET, NSET={ns.Key}");
-            foreach (var chunk in Chunk(ns.Value.Select(x => x.ToString(Inv)), 12)) sb.AppendLine(string.Join(", ", chunk));
-        }
-        foreach (var rb in m.RigidBodies)
-        {
-            sb.AppendLine($"*NSET, NSET={rb.Name}_BODY");
-            foreach (var chunk in Chunk(rb.Nodes.Select(x => x.ToString(Inv)), 12)) sb.AppendLine(string.Join(", ", chunk));
-            sb.AppendLine($"*RIGID BODY, NSET={rb.Name}_BODY, REF NODE={rb.RefNode}, ROT NODE={rb.RotNode}");
-        }
+        var sets = m.Elements.Select(e => e.Set).Distinct().ToList();
+        sb.AppendLine("*ELSET, ELSET=STEEL");
+        foreach (string set in sets.Where(x => m.Materials.TryGetValue(x, out var mt) && mt != "BOLTSTEEL")) sb.AppendLine(set);
+        sb.AppendLine("*ELSET, ELSET=SHANKS");
+        foreach (var b in model.Bolts) sb.AppendLine(b.Set);
+        sb.AppendLine("*NSET, NSET=COLUMN");
+        foreach (var chunk in Chunk(m.Ends["COLUMN"].Nodes.Select(x => x.ToString(Inv)), 12)) sb.AppendLine(string.Join(", ", chunk));
 
         WriteSteel(sb, "PLATESTEEL", mat.Plate, mat.PlateT);
         WriteSteel(sb, "BEAMSTEEL", mat.Beam, mat.BeamT);
@@ -77,36 +64,32 @@ public static class CalculixDeck
         sb.AppendLine("*ELASTIC");
         sb.AppendLine($"{F(SteelGrade.E)}, 0.3");
 
-        foreach (var s in m.ShellSections)
-        {
-            sb.AppendLine($"*SHELL SECTION, ELSET={s.ElementSet}, MATERIAL={s.Material}");
-            sb.AppendLine(F(s.Thickness));
-        }
-        sb.AppendLine("*BEAM SECTION, ELSET=BOLTS, MATERIAL=BOLTSTEEL, SECTION=CIRC");
-        sb.AppendLine($"{F(mat.BoltRadius)}, {F(mat.BoltRadius)}");
-        sb.AppendLine("1., 0., 0.");
+        foreach (string set in sets.Where(m.Materials.ContainsKey)) sb.AppendLine($"*SOLID SECTION, ELSET={set}, MATERIAL={m.Materials[set]}");
         sb.AppendLine("*GAP, ELSET=CONTACT");
         sb.AppendLine($"0., 0., 0., 1., , {F(gapStiffness)}, 1.E-3");
 
         sb.AppendLine("*BOUNDARY");
-        sb.AppendLine("COLREF, 1, 3");
-        sb.AppendLine("COLREF_ROT, 1, 3");
+        sb.AppendLine("COLUMN, 1, 3");
 
         sb.AppendLine("*STEP, INC=200");
         sb.AppendLine("*STATIC");
-        sb.AppendLine("0.1, 1.0, 1.E-5, 0.2");
+        sb.AppendLine("0.05, 1.0, 1.E-4, 0.05");
+        // Contact settles slowly: allow more iterations before CalculiX cuts the load step.
+        sb.AppendLine("*CONTROLS, PARAMETERS=TIME INCREMENTATION");
+        sb.AppendLine("10, 20, 9, 40, 20, 4, , 10, ,");
+        sb.AppendLine("0.25, 0.5, 0.75, 0.85, , , 1.5,");
         sb.AppendLine("*CLOAD");
-        WriteLoad(sb, "BEAMREF_NEG", load.BeamNeg, load.LoadFactor);
-        WriteLoad(sb, "BEAMREF_POS", load.BeamPos, load.LoadFactor);
-        sb.AppendLine("*NODE FILE, OUTPUT=2D");
+        WriteEndLoad(sb, m, "BEAM_NEG", load.BeamNeg, load.LoadFactor);
+        WriteEndLoad(sb, m, "BEAM_POS", load.BeamPos, load.LoadFactor);
+        WriteLineLoad(sb, m, load.LineNeg, -1, load.LoadFactor);
+        WriteLineLoad(sb, m, load.LinePos, 1, load.LoadFactor);
+        sb.AppendLine("*NODE FILE");
         sb.AppendLine("U");
-        sb.AppendLine("*EL FILE, OUTPUT=2D");
-        sb.AppendLine("S, E, PEEQ");
-        sb.AppendLine("*EL PRINT, ELSET=SHELLS");
-        sb.AppendLine("PEEQ");
-        sb.AppendLine("*EL PRINT, ELSET=BOLTS");
+        sb.AppendLine("*EL PRINT, ELSET=STEEL");
+        sb.AppendLine("PEEQ, S");
+        sb.AppendLine("*EL PRINT, ELSET=SHANKS");
         sb.AppendLine("S");
-        sb.AppendLine("*NODE PRINT, NSET=COLREF, TOTALS=ONLY");
+        sb.AppendLine("*NODE PRINT, NSET=COLUMN, TOTALS=ONLY");
         sb.AppendLine("RF");
         sb.AppendLine("*END STEP");
         return sb.ToString();
@@ -125,11 +108,82 @@ public static class CalculixDeck
         sb.AppendLine($"{F(fy + hp * 0.25)}, 0.25");
     }
 
-    private static void WriteLoad(StringBuilder sb, string refSet, NodalLoad l, double k)
+    private static void WriteEndLoad(StringBuilder sb, FeMesh m, string end, NodalLoad load, double k)
     {
-        void Line(string set, int dof, double v) { if (Math.Abs(v) > 1e-9) sb.AppendLine($"{set}, {dof}, {F(v * k)}"); }
-        Line(refSet, 1, l.Fx); Line(refSet, 2, l.Fy); Line(refSet, 3, l.Fz);
-        Line(refSet + "_ROT", 1, l.Mx); Line(refSet + "_ROT", 2, l.My); Line(refSet + "_ROT", 3, l.Mz);
+        foreach (var (node, f) in EndForces(m, end, load))
+            foreach (var (dof, v) in new[] { (1, f.X), (2, f.Y), (3, f.Z) })
+                if (Math.Abs(v) > 1e-9) sb.AppendLine($"{node}, {dof}, {F(v * k)}");
+    }
+
+    /// <summary>
+    /// Node forces on a cut beam end with exactly the given force and moment about the centre of the section.
+    /// Stresses vary linearly over the section; vertical shear goes to the web, sideways shear to the flanges.
+    /// </summary>
+    public static IReadOnlyList<(int Node, Vec3 Force)> EndForces(FeMesh m, string end, NodalLoad load)
+    {
+        var body = m.Ends[end];
+        var at = new HashSet<int>(body.Nodes);
+        var area = body.Nodes.ToDictionary(n => n, _ => new double[3]);   // area carrying x, y, z
+        foreach (var (e, face) in m.Surface.Where(f => f.Nodes.All(at.Contains)))
+        {
+            double quarter = (m.Nodes[face[2]] - m.Nodes[face[0]]).Cross(m.Nodes[face[3]] - m.Nodes[face[1]]).Length / 8;
+            foreach (int n in face) { area[n][0] += quarter; area[n][e.Set == "WEB" ? 2 : 1] += quarter; }
+        }
+
+        // f = w · (a + b × r); six equations for a and b
+        var origin = body.Centre;
+        var eq = new double[6, 7];
+        double[,] Shape(int n)
+        {
+            var r = m.Nodes[n] - origin;
+            return new[,] { { 1, 0, 0, 0, r.Z, -r.Y }, { 0, 1, 0, -r.Z, 0, r.X }, { 0, 0, 1, r.Y, -r.X, 0 } };
+        }
+        foreach (int n in body.Nodes)
+        {
+            var b = Shape(n);
+            for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) for (int c = 0; c < 3; c++) eq[i, j] += b[c, i] * area[n][c] * b[c, j];
+        }
+        double[] rhs = { load.Fx, load.Fy, load.Fz, load.Mx, load.My, load.Mz };
+        for (int i = 0; i < 6; i++) eq[i, 6] = rhs[i];
+        for (int p = 0; p < 6; p++)
+        {
+            int best = Enumerable.Range(p, 6 - p).OrderByDescending(i => Math.Abs(eq[i, p])).First();
+            for (int j = 0; j < 7; j++) (eq[p, j], eq[best, j]) = (eq[best, j], eq[p, j]);
+            for (int i = 0; i < 6; i++)
+            {
+                if (i == p) continue;
+                double f = eq[i, p] / eq[p, p];
+                for (int j = p; j < 7; j++) eq[i, j] -= f * eq[p, j];
+            }
+        }
+        return body.Nodes.Select(n =>
+        {
+            var b = Shape(n);
+            double V(int c) => area[n][c] * Enumerable.Range(0, 6).Sum(j => b[c, j] * eq[j, 6] / eq[j, j]);
+            return (n, new Vec3(V(0), V(1), V(2)));
+        }).ToList();
+    }
+
+    /// <summary>Spreads the load evenly over the top flange nodes above the web, on one side of the column.</summary>
+    private static void WriteLineLoad(StringBuilder sb, FeMesh m, NodalLoad? load, int side, double k)
+    {
+        if (load is null) return;
+        double top = m.Nodes.Max(p => p.Z), half = m.InSet("WEB").SelectMany(e => e.Nodes).Max(n => m.Nodes[n].Y) + 1e-6;
+        var loaded = m.Surface.Where(f => f.Element.Set == "TFLANGE" && f.Nodes.All(n => m.Nodes[n].Z > top - 1e-6 && Math.Abs(m.Nodes[n].Y) < half)).ToList();
+        var share = new Dictionary<int, double>();
+        double total = 0;
+        foreach (var (_, face) in loaded)
+        {
+            double x0 = face.Min(n => side * m.Nodes[n].X), x1 = face.Max(n => side * m.Nodes[n].X), y = face.Max(n => m.Nodes[n].Y) - face.Min(n => m.Nodes[n].Y);
+            double from = Math.Max(0, x0);
+            if (x1 <= from + 1e-9) continue;
+            double area = (x1 - from) * y, mid = ((from + x1) / 2 - x0) / (x1 - x0);   // a face over the column counts for the part on this side
+            total += area;
+            foreach (int n in face) share[n] = (share.TryGetValue(n, out double v) ? v : 0) + area / 2 * (side * m.Nodes[n].X > (x0 + x1) / 2 ? mid : 1 - mid);
+        }
+        foreach (var n in share)
+            foreach (var (dof, v) in new[] { (1, load.Fx), (2, load.Fy), (3, load.Fz) })
+                if (Math.Abs(v) > 1e-9) sb.AppendLine($"{n.Key}, {dof}, {F(v * k * n.Value / total)}");
     }
 
     private static IEnumerable<List<string>> Chunk(IEnumerable<string> items, int n)

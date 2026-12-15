@@ -1,31 +1,43 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
-/// <summary>Stays open beside Robot. Shows the connection design and the end forces at the selected node.</summary>
+/// <summary>
+/// Stays open beside Robot. Ribbon with all inputs on top, the connection on the left, the results on
+/// the right. Every change in the ribbon redraws the connection and repeats the checks.
+/// </summary>
 public sealed class NodeForcesForm : Form
 {
     public const string FormName = "SteelConnections.NodeForces";
 
     private readonly Func<NodeReport> _read;
-    private readonly Label _title = TextLine(SystemColors.ControlText);
-    private readonly Label _warnings = TextLine(Color.Firebrick);
-    private readonly Label _design = TextLine(SystemColors.ControlText);
-    private readonly DataGridView _checks = Table();
-    private readonly DataGridView _forces = Table();
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly Ribbon _ribbon = new();
     private readonly DesignInputs _inputs = new();
+    private readonly RibbonGroup _designGroup = new("Design");
     private readonly DrawingPanel _drawing = new();
-    private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1000, 600) };
-    private readonly TabPage _checksPage = new("Connection");
-    private readonly TabPage _forcesPage = new("Forces at node");
-    private readonly Button _export = new() { Text = "Export PDF report...", AutoSize = true };
-    private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(6, 0, 0, 0) };
+    private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, Size = new Size(1200, 600), SplitterWidth = 6, BackColor = Color.FromArgb(206, 208, 211) };
+    private readonly Label _title = TextLine(SystemColors.ControlText), _warnings = TextLine(Color.Firebrick), _design = TextLine(SystemColors.ControlText), _femText = TextLine(SystemColors.ControlText);
+    private readonly DataGridView _checks = Table(), _forces = Table(), _fem = Table();
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly TabPage _checksPage = new("Checks") { BackColor = SystemColors.Window }, _femPage = new("FEM results") { BackColor = SystemColors.Window },
+        _forcesPage = new("Forces at node") { BackColor = SystemColors.Window };
+    private readonly Label _status = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 0, 0, 0) };
+    private readonly List<Button> _exports = new(), _runs = new(), _stops = new();
+    private readonly ComboBox _case = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    private readonly RadioButton _showDisplacement = new() { Text = "Displacement", AutoSize = true }, _showStress = new() { Text = "Stress", AutoSize = true, Checked = true },
+        _showStrain = new() { Text = "Plastic strain", AutoSize = true };
+    private readonly ComboBox _scale = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 70 };
+    private readonly CheckBox _showFem = new() { Text = "Show FEM", AutoSize = true, Checked = true };
     private NodeReport _report = NodeReport.Problem("");
+    private CancellationTokenSource? _running;
 
     public NodeForcesForm(Func<NodeReport> read)
     {
@@ -35,60 +47,82 @@ public sealed class NodeForcesForm : Form
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Font;
         var screen = Screen.PrimaryScreen.WorkingArea;
-        ClientSize = new Size(Math.Min(1280, screen.Width - 60), Math.Min(960, screen.Height - 60));
-        MinimumSize = new Size(700, 500);
+        ClientSize = new Size(Math.Min(1500, screen.Width - 60), Math.Min(900, screen.Height - 60));
+        MinimumSize = new Size(800, 560);
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
 
+        BuildRibbon();
         foreach (string h in NodeReport.CheckColumns) _checks.Columns.Add(h, h);
-        foreach (int i in new[] { 1, 2, 4 }) AlignRight(_checks, i);
+        foreach (int i in new[] { 1, 3, 4 }) AlignRight(_checks, i);
+        foreach (string h in new[] { "FEM result", "Value", "Limit", "Result" }) _fem.Columns.Add(h, h);
         foreach (string h in new[] { "Bar", "End", "Section", "Material", "Combination", "N (kN)", "Vy (kN)", "Vz (kN)", "Mx (kNm)", "My (kNm)", "Mz (kNm)" })
             _forces.Columns.Add(h, h);
         for (int i = 5; i < 11; i++) AlignRight(_forces, i);
-        _split.Panel1.Controls.AddRange(new Control[] { _drawing, _inputs });
-        _split.Panel2.Controls.Add(_checks);
-        _split.SplitterDistance = 400;
-        _checksPage.Controls.Add(_split);
-        _inputs.Edited += g => { _report.Check(g); ShowDesign(); };
-        _inputs.ResetClicked += () =>
-        {
-            _report.ResetDesign();
-            if (_report.Design != null) _inputs.Fill(_report.Design);
-            ShowDesign();
-        };
+
+        _checksPage.Controls.Add(_checks);
+        _femPage.Controls.AddRange(new Control[] { _fem, _femText });
         _forcesPage.Controls.Add(_forces);
-        _tabs.TabPages.AddRange(new[] { _checksPage, _forcesPage });
-
-        var refresh = new Button { Text = "Read selected node", AutoSize = true };
-        refresh.Click += (_, _) => Reload();
-        var copy = new Button { Text = "Copy everything", AutoSize = true };
-        copy.Click += (_, _) => Clipboard.SetText(_report.ToText());
-        _export.Click += (_, _) => ExportPdf();
-        var close = new Button { Text = "Close", AutoSize = true };
-        close.Click += (_, _) => Close();
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(5) };
-        buttons.Controls.AddRange(new Control[] { refresh, _export, copy, close, _status });
-
         // Docking runs from the last control to the first, so the title ends up at the top.
-        Controls.AddRange(new Control[] { _tabs, _design, _warnings, _title, buttons });
-        Resize += (_, _) => WrapText();
+        _split.Panel1.Controls.Add(_drawing);
+        _split.Panel2.BackColor = SystemColors.Window;
+        _split.Panel2.Controls.AddRange(new Control[] { _tabs, _design, _warnings, _title });
+        Controls.AddRange(new Control[] { _split, _status, _ribbon });
+
+        _inputs.Edited += g => { StopFem(); _report.Check(g); ShowDesign(); };
+        _split.Panel2.Resize += (_, _) => WrapText();
+        FormClosing += (_, _) => StopFem();
         Reload();
         WrapText();
     }
 
+    private void BuildRibbon()
+    {
+        Button Export() { var b = RibbonGroup.Button("Export PDF", Icons.Pdf, ExportPdf); _exports.Add(b); return b; }
+        Button Run() { var b = RibbonGroup.Button("Run FEM", Icons.Fem, RunFem); _runs.Add(b); return b; }
+        Button Stop() { var b = RibbonGroup.Button("Stop", Icons.Stop, StopFem); b.Enabled = false; _stops.Add(b); return b; }
+        RibbonGroup Node() => new RibbonGroup("Node").Big(RibbonGroup.Button("Read node", Icons.Node, Reload)).Done();
+        RibbonGroup Report() => new RibbonGroup("Report").Big(Export()).Big(RibbonGroup.Button("Copy", Icons.Copy, () => Clipboard.SetText(_report.ToText()))).Done();
+
+        _scale.Items.AddRange(new object[] { "Auto", "× 1", "× 5", "× 10", "× 20", "× 50" });
+        _scale.SelectedIndex = 0;
+        _ribbon.AddPage("Connection", Node(), _inputs.Bolts, _inputs.Plate, _inputs.Welds, _inputs.Stiffeners,
+            _designGroup.Big(RibbonGroup.Button("Reset", Icons.Reset, ResetDesign)).Done(),
+            new RibbonGroup("FEM").Big(Run()).Done(), Report());
+        _ribbon.AddPage("FEM", Node(), new RibbonGroup("Calculation").Big(Run()).Big(Stop()).Done(),
+            new RibbonGroup("Load combination").Wide(_case).Done(),
+            new RibbonGroup("Show in colour").Wide(_showStress).Wide(_showStrain).Wide(_showDisplacement).Wide(_showFem).Done(),
+            new RibbonGroup("Deformed shape").Field("Enlarge", _scale).Done(), Report());
+        foreach (var r in new[] { _showDisplacement, _showStress, _showStrain }) r.CheckedChanged += (_, _) => { if (r.Checked) ShowFem(); };
+        _showFem.CheckedChanged += (_, _) => ShowFem();
+        _scale.SelectedIndexChanged += (_, _) => ShowFem();
+    }
+
     private void Reload()
     {
+        StopFem();
         _report = _read();
         _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
-        _tabs.TabPages.Clear();
-        _tabs.TabPages.AddRange(_report.Design is null ? new[] { _forcesPage } : new[] { _checksPage, _forcesPage });
         if (_report.Design != null) _inputs.Fill(_report.Design);
+        foreach (var g in new[] { _inputs.Bolts, _inputs.Plate, _inputs.Welds, _inputs.Stiffeners, _designGroup }) g.Enabled = _report.Design != null;
+        _case.Items.Clear();
+        _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
+        if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
         ShowDesign();
 
         _forces.Rows.Clear();
         foreach (var r in _report.Rows)
             _forces.Rows.Add(new object[] { r.Bar, r.End, r.Section, r.Material, r.Forces.CaseName }.Concat(NodeReport.Values(r.Forces)).ToArray());
         _forces.ClearSelection();
+        _tabs.SelectedTab = _report.Design is null ? _forcesPage : _checksPage;
+    }
+
+    private void ResetDesign()
+    {
+        StopFem();
+        _report.ResetDesign();
+        if (_report.Design != null) _inputs.Fill(_report.Design);
+        ShowDesign();
     }
 
     /// <summary>Everything that changes when the user edits the connection.</summary>
@@ -97,18 +131,88 @@ public sealed class NodeForcesForm : Form
         Set(_warnings, string.Join(Environment.NewLine, new[] { _report.BeamWarning() }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
         _design.ForeColor = _report.Design is { ConnectionPasses: false } ? Color.Firebrick : Color.DarkGreen;
-        _drawing.ShowDesign(_report.Design);
-        _export.Enabled = _report.Design != null;
-        _status.Text = "";
+        foreach (var b in _exports.Concat(_runs)) b.Enabled = _report.Design != null;
+        Status("", false);
 
         _checks.Rows.Clear();
-        foreach (var (cells, passes) in _report.CheckRows())
-        {
-            int i = _checks.Rows.Add(cells.Cast<object>().ToArray());
-            if (!passes) _checks.Rows[i].DefaultCellStyle.ForeColor = Color.Firebrick;
-        }
+        foreach (var (cells, passes) in _report.CheckRows()) AddRow(_checks, cells, passes);
         _checks.ClearSelection();
+        _tabs.TabPages.Clear();
+        _tabs.TabPages.AddRange(_report.Design is null ? new[] { _forcesPage } : new[] { _checksPage, _femPage, _forcesPage });
+        _drawing.ShowDesign(_report.Design);
+        ShowFemTable();
+        ShowFem();
     }
+
+    // ---- FEM
+
+    private async void RunFem()
+    {
+        if (_running != null || _report.Design is null) return;
+        var report = _report;
+        var cancel = _running = new CancellationTokenSource();
+        Busy(true);
+        _tabs.SelectedTab = _femPage;
+        _drawing.ShowFem(null, FemMap.Stress, 0);
+        _fem.Rows.Clear();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double load = 0;
+        using var timer = new System.Windows.Forms.Timer { Interval = 500 };
+        timer.Tick += (_, _) => Set(_femText, $"Calculating: {load:P0} of the load reached, {clock.Elapsed:m\\:ss}. You can keep working in Robot.");
+        timer.Start();
+        try
+        {
+            var job = report.PrepareFem((string?)_case.SelectedItem ?? report.GoverningCase);   // reads Robot, so on this thread
+            var result = await Task.Run(() => job(p => load = p, cancel.Token), cancel.Token);
+            if (cancel.IsCancellationRequested || IsDisposed) return;
+            report.Fem = result;
+            RunLog.Append(report.FemText());
+        }
+        catch (OperationCanceledException) { if (!IsDisposed) Status("FEM calculation stopped.", false); }
+        catch (Exception ex)
+        {
+            RunLog.Append(ex.ToString());
+            if (!IsDisposed) Status("FEM: " + ex.Message, true);
+        }
+        finally
+        {
+            timer.Stop();
+            cancel.Dispose();
+            if (_running == cancel) _running = null;
+            if (!IsDisposed) { Busy(_running != null); ShowFemTable(); ShowFem(); }
+        }
+    }
+
+    private void StopFem()
+    {
+        var run = _running;
+        _running = null;
+        run?.Cancel();
+    }
+
+    private void Busy(bool busy)
+    {
+        foreach (var b in _runs) b.Enabled = !busy && _report.Design != null;
+        foreach (var b in _stops) b.Enabled = busy;
+    }
+
+    private void ShowFemTable()
+    {
+        Set(_femText, _running != null ? "Calculating..." : _report.FemText());
+        _femText.ForeColor = _report.Fem is null ? SystemColors.ControlText : _report.Fem.Passes ? Color.DarkGreen : Color.Firebrick;
+        _fem.Rows.Clear();
+        foreach (var (cells, passes) in _report.FemRows()) AddRow(_fem, cells, passes);
+        _fem.ClearSelection();
+    }
+
+    private void ShowFem()
+    {
+        var map = _showDisplacement.Checked ? FemMap.Displacement : _showStrain.Checked ? FemMap.PlasticStrain : FemMap.Stress;
+        double scale = _scale.SelectedIndex <= 0 ? 0 : double.Parse(((string)_scale.SelectedItem).Substring(2));
+        _drawing.ShowFem(_showFem.Checked ? _report.Fem : null, map, scale);
+    }
+
+    // ---- report
 
     private void ExportPdf()
     {
@@ -124,16 +228,14 @@ public sealed class NodeForcesForm : Form
         {
             UseWaitCursor = true;
             _report.ExportPdf(dialog.FileName);
-            _status.ForeColor = Color.DarkGreen;
-            _status.Text = "Saved: " + dialog.FileName;
+            Status("Saved: " + dialog.FileName, false);
             RunLog.Append("PDF saved: " + dialog.FileName);
         }
         catch (Exception ex)
         {
-            _status.ForeColor = Color.Firebrick;
-            _status.Text = ex is IOException or UnauthorizedAccessException
+            Status(ex is IOException or UnauthorizedAccessException
                 ? "Not saved. Close the PDF if it is open, or choose another folder. " + ex.Message
-                : "Not saved: " + ex.Message;
+                : "Not saved: " + ex.Message, true);
             RunLog.Append(ex.ToString());
             return;
         }
@@ -142,28 +244,36 @@ public sealed class NodeForcesForm : Form
         catch (System.ComponentModel.Win32Exception) { /* no PDF viewer: the file is saved anyway */ }
     }
 
+    // ---- layout
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        _split.SplitterDistance = (int)(_split.Height * 0.68);   // after scaling, so it holds on any screen
+        _split.SplitterDistance = (int)(_split.Width * 0.55);   // after scaling, so it holds on any screen
     }
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); _checks.ClearSelection(); _forces.ClearSelection(); }
 
     private void WrapText()
     {
-        foreach (var l in new[] { _title, _warnings, _design }) l.MaximumSize = new Size(ClientSize.Width, 0);
+        foreach (var l in new[] { _title, _warnings, _design, _femText }) l.MaximumSize = new Size(Math.Max(100, _split.Panel2.ClientSize.Width - (l == _femText ? 12 : 0)), 0);
     }
 
+    private void Status(string text, bool bad) { _status.Text = text; _status.ForeColor = bad ? Color.Firebrick : Color.DarkGreen; }
+    private static void AddRow(DataGridView g, string[] cells, bool passes)
+    {
+        int i = g.Rows.Add(cells.Cast<object>().ToArray());
+        if (!passes) g.Rows[i].DefaultCellStyle.ForeColor = Color.Firebrick;
+    }
     private static void Set(Label l, string text) { l.Text = text; l.Visible = text != ""; }
     private static void AlignRight(DataGridView g, int column) =>
         g.Columns[column].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
     private static Label TextLine(Color color) => new() { Dock = DockStyle.Top, AutoSize = true, ForeColor = color, Padding = new Padding(8, 5, 8, 3) };
     private static DataGridView Table() => new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, BorderStyle = BorderStyle.None,
         RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells, BackgroundColor = SystemColors.Window,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells, BackgroundColor = SystemColors.Window, GridColor = Color.FromArgb(222, 224, 227),
         ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
         ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText,
     };

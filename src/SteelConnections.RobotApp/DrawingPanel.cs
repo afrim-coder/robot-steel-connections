@@ -7,6 +7,7 @@ using System.Linq;
 using System.Windows.Forms;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Drawing;
+using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
@@ -25,6 +26,9 @@ public sealed class DrawingPanel : Control
     private double _yaw = 35, _pitch = 18;
     private int _enlarged = -1;
     private Point? _drag;
+    private CapPlateFemResult? _fem;
+    private FemMap _map;
+    private double _scale;
 
     public DrawingPanel()
     {
@@ -40,6 +44,17 @@ public sealed class DrawingPanel : Control
         _flat = design is null ? new Core.Drawing.View[0] : CapPlateViews.All(design);
         Invalidate();
     }
+
+    /// <summary>Shows FEM results instead of the plain 3D view; null goes back to the plain one.</summary>
+    public void ShowFem(CapPlateFemResult? fem, FemMap map, double scale)
+    {
+        if (fem != null && _fem is null) _enlarged = 3;   // new results: show them large
+        else if (fem is null && _fem != null) _enlarged = -1;
+        (_fem, _map, _scale) = (fem, map, scale);
+        Invalidate();
+    }
+
+    private Core.Drawing.View View3D() => _fem is null ? CapPlate3D.Create(_design!, _yaw, _pitch) : FemPlot.Create(_fem, _map, _yaw, _pitch, _scale);
 
     private Rectangle Cell(int i)
     {
@@ -60,7 +75,7 @@ public sealed class DrawingPanel : Control
         {
             var cell = Cell(i);
             if (cell.Width < 40 || cell.Height < 40) continue;
-            Render(e.Graphics, i < 3 ? _flat[i] : CapPlate3D.Create(_design, _yaw, _pitch), cell, Font);
+            Render(e.Graphics, i < 3 ? _flat[i] : View3D(), cell, Font);
             e.Graphics.DrawRectangle(Pens.Gainsboro, cell.X, cell.Y, cell.Width - 1, cell.Height - 1);
         }
     }
@@ -109,9 +124,9 @@ public sealed class DrawingPanel : Control
             {
                 case Polygon p:
                     var pts = p.Points.Select(P).ToArray();
-                    if (p.Fill != Tone.None)
+                    if (p.Fill != Tone.None || p.Colour != null)
                     {
-                        var c = Fills[p.Fill];
+                        var c = p.Colour is { } rgb ? Color.FromArgb(255, Color.FromArgb(rgb)) : Fills[p.Fill];
                         using var brush = new SolidBrush(Color.FromArgb((int)(c.R * p.Light), (int)(c.G * p.Light), (int)(c.B * p.Light)));
                         g.FillPolygon(brush, pts);
                         if (p.Stroke == Stroke.None) { using var seam = new Pen(brush, 1f); g.DrawPolygon(seam, pts); }

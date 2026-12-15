@@ -48,3 +48,14 @@ The last run is logged in `%LOCALAPPDATA%\SteelConnections\last-run.log`.
 - [x] Governing combination per check
 - [x] Add-in skeleton and model reader (manual ULS combinations)
 - [ ] Code combinations, end plate connection (component method), PDF report
+
+## FEM calculation
+
+**Run FEM** calculates the connection with yielding steel and shows displacement, stress and plastic strain in colour.
+It starts [CalculiX](https://www.dhondt.de) (GPL, a separate program) from `%LOCALAPPDATA%\SteelConnections\calculix\ccx.exe`.
+Install it with `tools/install-calculix.ps1`, or set `STEELCONNECTIONS_CCX` to another `ccx.exe`.
+
+- Solid elements, about 15 mm. Beam and plate touch through compression-only contact. Bolts are elastic and not tightened.
+- Welds, root radii and bolt slip are not modelled. Use the component checks for bolts and welds.
+- The limit is 5 % plastic strain (EN 1993-1-5 Annex C.8). Close to failure the strain value is approximate.
+- `CapPlateFemRunTests` runs node 22 when CalculiX is installed. `FEM_SIZE` sets the element size and `FEM_CASE` (`bare`, `m24`, `heb260`) another connection.

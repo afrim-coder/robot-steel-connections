@@ -11,6 +11,7 @@ using PdfSharp.Pdf;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Fem;
 
 namespace SteelConnections.Reporting;
 
@@ -36,32 +37,34 @@ public static class CapPlateReport
         "The beam is only checked in bending with shear at this column, not along its length.",
     };
 
-    public static void Save(string path, CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info)
+    public static void Save(string path, CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info,
+        CapPlateFemResult? fem = null)
     {
         GlobalFontSettings.UseWindowsFontsUnderWindows = true;
-        string sketch = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N") + ".pdf");
+        string sketch = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N") + ".pdf"), colours = Path.ChangeExtension(sketch, ".fem.pdf");
         try
         {
-            SaveSketch(sketch, d);
-            var renderer = new PdfDocumentRenderer { Document = Build(d, forces, info, sketch) };
+            SaveSketch(sketch, CapPlateViews.All(d).Concat(new[] { CapPlate3D.Create(d) with { Title = "3D view" } }).ToList(), 2, 190);
+            if (fem != null)
+                SaveSketch(colours, new[] { FemPlot.Create(fem, FemMap.Stress), FemPlot.Create(fem, FemMap.PlasticStrain), FemPlot.Create(fem, FemMap.Displacement) }, 1, 225);
+            var renderer = new PdfDocumentRenderer { Document = Build(d, forces, info, sketch, fem, colours) };
             renderer.RenderDocument();
             renderer.PdfDocument.Save(path);
         }
-        finally { if (File.Exists(sketch)) File.Delete(sketch); }
+        finally { foreach (string f in new[] { sketch, colours }) if (File.Exists(f)) File.Delete(f); }
     }
 
-    private static void SaveSketch(string path, CapPlateDesign d)
+    private static void SaveSketch(string path, IReadOnlyList<View> views, int columns, double heightMm)
     {
         using var doc = new PdfDocument();
         var page = doc.AddPage();
-        page.Width = XUnit.FromMillimeter(170); page.Height = XUnit.FromMillimeter(190);
+        page.Width = XUnit.FromMillimeter(170); page.Height = XUnit.FromMillimeter(heightMm);
         using (var g = XGraphics.FromPdfPage(page))
         {
-            double w = page.Width.Point / 2, h = page.Height.Point / 2;
-            var views = CapPlateViews.All(d).Concat(new[] { CapPlate3D.Create(d) with { Title = "3D view" } }).ToList();
-            for (int i = 0; i < 4; i++)
+            double w = page.Width.Point / columns, h = page.Height.Point / Math.Ceiling(views.Count / (double)columns);
+            for (int i = 0; i < views.Count; i++)
             {
-                var cell = new XRect(i % 2 * w, i / 2 * h, w, h);
+                var cell = new XRect(i % columns * w, i / columns * h, w, h);
                 g.DrawRectangle(new XPen(XColors.LightGray, 0.5), cell);
                 PdfViews.Draw(g, views[i], cell);
             }
@@ -69,7 +72,8 @@ public static class CapPlateReport
         doc.Save(path);
     }
 
-    private static Document Build(CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info, string sketch)
+    private static Document Build(CapPlateDesign d, IReadOnlyList<CapPlateForces> forces, ReportInfo info, string sketch,
+        CapPlateFemResult? fem, string colours)
     {
         var doc = new Document();
         doc.Info.Title = $"Cap plate connection, node {info.Node}, {info.Project}";
@@ -102,7 +106,56 @@ public static class CapPlateReport
         s.AddParagraph("6. Checks in detail", StyleNames.Heading1);
         foreach (var c in ByUtilization(d)) Detail(s, c);
         Detailing(s, d);
+        if (fem != null) Fem(s, fem, colours);
         return doc;
+    }
+
+    /// <summary>FEM results as text: name, value, limit, result.</summary>
+    public static IEnumerable<(string[] Cells, bool Passes)> FemRows(CapPlateFemResult f)
+    {
+        yield return (new[] { "Load carried", f.LoadFactor.ToString("P0"), "100 %", f.FullLoad ? "OK" : "FAILS" }, f.FullLoad);
+        yield return (new[] { $"Largest plastic strain ({f.MaxStrainPart})", (f.MaxPlasticStrain * 100).ToString("0.00") + " %", "5 %", f.StrainCheck.Passes ? "OK" : "FAILS" }, f.StrainCheck.Passes);
+        yield return (new[] { $"Largest stress ({f.MaxStressPart})", f.MaxStress.ToString("0") + " N/mm²", "", "" }, true);
+        yield return (new[] { "Largest displacement", f.MaxDisplacement.ToString("0.0") + " mm", "", "" }, true);
+        foreach (var b in f.Bolts)
+            yield return (new[] { $"Bolt at x = {b.X:0}, y = {b.Y:0} mm", $"tension {Math.Max(0, b.Axial) / 1e3:0.0} kN, shear {b.Shear / 1e3:0.0} kN", "", "" }, true);
+        bool balanced = Math.Abs(f.EquilibriumError) < 0.02;
+        yield return (new[] { "Column force, FEM against Robot", $"{f.ColumnReaction / 1e3:0.0} kN / {f.RobotColumnForce / 1e3:0.0} kN", "2 % difference", balanced ? "OK" : "FAILS" }, balanced);
+    }
+
+    /// <summary>What to know before using the FEM numbers.</summary>
+    public static readonly string[] FemNotes =
+    {
+        "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
+        "Displacements are relative to the column end of the model, not to the building.",
+        "Welds are not modelled. They are checked in section 6.",
+        "Bolts are elastic and not tightened, with the head and nut fixed to the plates. Real bolts first slip about 1 mm in their holes, so their real shear is lower than shown. Use the bolt checks in section 6.",
+        "Close to failure the strain grows very fast with the load, so its value there is approximate. The load carried is the result to use.",
+        "The root radius of the beam is left out, which makes the beam slightly weaker.",
+    };
+
+    private static void Fem(Section s, CapPlateFemResult f, string colours)
+    {
+        s.AddPageBreak();
+        s.AddParagraph("8. FEM calculation", StyleNames.Heading1);
+        s.AddParagraph($"Elastic-plastic FEM of the connection, solved with CalculiX, for {f.CaseName}. EN 1993-1-5 Annex C limits the plastic strain to 5 %. "
+            + (f.Passes ? "The full load is carried within this limit. " : $"The full load is not carried. {f.StopReason}. ") + $"The values below are at {f.LoadFactor:P0} of the load.");
+        var t = Table(s, 62, 62, 26, 20);
+        Head(t, "Result", "Value", "Limit", "Result");
+        foreach (var (cells, passes) in FemRows(f))
+        {
+            var row = Cells(t, cells);
+            row.Cells[3].Format.Font.Bold = true; row.Cells[3].Format.Font.Color = passes ? Green : Red;
+        }
+        s.AddParagraph().Format.SpaceAfter = 0;
+        foreach (string n in FemNotes)
+        {
+            var p = s.AddParagraph("•\t" + n);
+            p.Format.LeftIndent = "5mm"; p.Format.FirstLineIndent = "-5mm"; p.Format.TabStops.AddTabStop("5mm");
+        }
+        s.AddPageBreak();
+        var image = s.AddImage(colours);
+        image.Width = "170mm"; image.LockAspectRatio = true;
     }
 
     private static void Front(Section s, CapPlateDesign d, ReportInfo info)

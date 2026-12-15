@@ -6,121 +6,136 @@ using SteelConnections.Core.Connections.CapPlate;
 namespace SteelConnections.Fem;
 
 /// <summary>
-/// Builds the shell model of a column cap plate under a continuous beam.
+/// Solid model of a column cap plate under a continuous beam, built from box-shaped elements.
 ///
 /// Axes (mm): x along the beam, y across the beam, z up; z = 0 is the contact plane
-/// (top of cap plate = underside of beam bottom flange). Shells sit on their mid-planes.
+/// (top of cap plate = underside of beam). All parts have their real size, except that root radii,
+/// corner cuts of the stiffeners and the weld fillets are left out.
 ///
-///   cap plate        z = −tp/2,  |x| ≤ Lp/2, |y| ≤ Bp/2
-///   bottom flange    z = tf/2,   |x| ≤ Ls,   |y| ≤ b/2
-///   top flange       z = h − tf/2
-///   web              y = 0,      tf/2 ≤ z ≤ h − tf/2
-///   stiffeners       x = 0,      |y| ≤ bs, between flanges
-///   column walls     x = ±(hc − t)/2, y = ±(bc − t)/2, from the cap plate down Lc
-///   bolts            beam elements from plate to flange at (±p/2, ±g/2)
-///   contact          compression-only gap elements between coincident plate/flange nodes
+///   beam, stiffeners     one body
+///   cap plate, column    one body
+///   bolts                square shanks with the stress area, heads and nuts fixed to the steel outside
+///   contact              compression-only gap elements between the two bodies at z = 0
 ///
-/// Supports: column bottom is a rigid body (reference node "COLREF"), fixed.
-/// Loads: beam ends are rigid bodies ("BEAMREF_NEG" at x = −Ls, "BEAMREF_POS" at x = +Ls).
+/// Shell elements were tried first. CalculiX joins crossing shells and bolts with rigid knots, which made
+/// the model fail at some mesh sizes; solids do not need them.
+///
+/// Cut ends: "COLUMN" (bottom, fixed), "BEAM_NEG" (x = −Ls) and "BEAM_POS" (x = +Ls), where the bar forces act.
 /// </summary>
 public sealed class CapPlateMesher
 {
     public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null);
 
-    public sealed record Result(
-        FeMesh Mesh, int ColumnRef, int BeamRefNeg, int BeamRefPos,
-        IReadOnlyList<(int Plate, int Flange, double X, double Y)> Bolts,
-        double BeamHalfLength, double ColumnLength);
+    public sealed record Result(FeMesh Mesh, IReadOnlyList<(string Set, double X, double Y)> Bolts, double BeamHalfLength, double ColumnLength);
+
+    private enum Body { Beam, Support, Bolt }
 
     public static Result Build(CapPlateMembers mem, CapPlateGeometry g, Options? opt = null)
     {
         opt ??= new Options();
-        var beam = mem.Beam;
-        var col = mem.Column;
+        var (beam, col, st) = (mem.Beam, mem.Column, g.Stiffeners);
         double h = opt.ElementSize;
         double ls = opt.BeamHalfLength ?? Math.Max(2 * beam.H, g.Lp / 2 + beam.H);
         double lc = opt.ColumnLength ?? Math.Max(2 * col.H, 200);
+        double tw2 = beam.Tw / 2, stiffY = st is null ? 0 : tw2 + st.Bs, stiffX = st is null ? 0 : st.Ts / 2;
+        double shank = Math.Sqrt(g.Bolt.As) / 2, head = g.Bolt.Dm / 2 * Math.Sqrt(Math.PI) / 2;   // squares with the same area
 
-        double zP = -g.Tp / 2, zBf = beam.Tf / 2, zTf = beam.H - beam.Tf / 2;
-        double xc = (col.H - col.T) / 2, yc = (col.B - col.T) / 2;
-        double bs = g.Stiffeners?.Bs + beam.Tw / 2 ?? 0;
+        double bx = g.P / 2, by = g.G / 2;
+        if (bx + head > g.Lp / 2 || by + head > Math.Min(g.Bp, beam.B) / 2 || by - head < tw2 + 0.5
+            || (bx - head < col.H / 2 && by - head < col.B / 2) || (st != null && bx - head < stiffX && by - head < stiffY))
+            throw new InvalidOperationException("The bolts don't fit, so FEM can't run. Fix the spacing checks that fail first.");
 
-        var xKeys = new[] { -g.Lp / 2, g.Lp / 2, -g.P / 2, g.P / 2, -xc, xc, 0 };
-        var yKeys = new List<double> { -g.Bp / 2, g.Bp / 2, -beam.B / 2, beam.B / 2, -g.G / 2, g.G / 2, -yc, yc, 0 };
-        if (bs > 0) { yKeys.Add(-bs); yKeys.Add(bs); }
-
-        var xAll = FeMesh.Grid(-ls, ls, h, xKeys);
-        var yFlange = FeMesh.Grid(-beam.B / 2, beam.B / 2, h, yKeys);
-        var xPlate = FeMesh.Grid(-g.Lp / 2, g.Lp / 2, h, xKeys);
-        var yPlate = FeMesh.Grid(-g.Bp / 2, g.Bp / 2, h, yKeys);
-        var zWeb = FeMesh.Grid(zBf, zTf, h, Array.Empty<double>());
-        var zCol = FeMesh.Grid(zP - lc, zP, h, Array.Empty<double>());
+        static double[] Both(params double[] v) => v.SelectMany(a => new[] { -a, a }).ToArray();
+        // Bolt lines move to a part edge when they are almost on it: no sliver elements.
+        static double[] Snapped(double[] parts, params double[] bolt) =>
+            parts.Concat(bolt.SelectMany(b => new[] { -b, b }).Where(b => parts.All(p => Math.Abs(p - b) > 1.5))).ToArray();
+        double near = Math.Min(ls, g.Lp / 2 + 4 * h);
+        var xs = Grid(-ls, ls, Snapped(Both(g.Lp / 2, col.H / 2, col.H / 2 - col.T, stiffX, near), bx - head, bx - shank, bx + shank, bx + head),
+            x => Math.Abs(x) > near ? 2.5 * h : h);
+        double wide = Math.Max(g.Bp, beam.B) / 2;
+        var ys = Grid(-wide, wide, Snapped(Both(g.Bp / 2, beam.B / 2, col.B / 2, col.B / 2 - col.T, tw2, stiffY), by - head, by - shank, by + shank, by + head), _ => h);
 
         var m = new FeMesh();
-        m.Plate("PLATE", xPlate, yPlate, (x, y) => new Vec3(x, y, zP));
-        m.Plate("BFLANGE", xAll, yFlange, (x, y) => new Vec3(x, y, zBf));
-        m.Plate("TFLANGE", xAll, yFlange, (x, y) => new Vec3(x, y, zTf));
-        m.Plate("WEB", xAll, zWeb, (x, z) => new Vec3(x, 0, z));
-        if (g.Stiffeners is not null)
+        bool InShank(double x, double y) => Math.Abs(Math.Abs(x) - bx) < shank && Math.Abs(Math.Abs(y) - by) < shank;
+        bool InHead(double x, double y) => Math.Abs(Math.Abs(x) - bx) < head && Math.Abs(Math.Abs(y) - by) < head;
+        string BoltName(double x, double y) => "BOLT" + (1 + (x > 0 ? 2 : 0) + (y > 0 ? 1 : 0));
+
+        void Layer(double z0, double z1, Func<double, double, (string Set, Body Body)?> what)
         {
-            var yStiff = FeMesh.Grid(-bs, bs, h, yKeys);
-            m.Plate("STIFF", yStiff, zWeb, (y, z) => new Vec3(0, y, z));
+            for (int i = 0; i + 1 < xs.Count; i++)
+                for (int j = 0; j + 1 < ys.Count; j++)
+                {
+                    if (what((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2) is not { } cell) continue;
+                    int N(int a, int b, double z)
+                    {
+                        // Shanks hang free in their holes and join the steel only at the head and the nut.
+                        var body = cell.Body != Body.Bolt ? cell.Body : z >= beam.Tf - 1e-6 ? Body.Beam : z <= -g.Tp + 1e-6 ? Body.Support : Body.Bolt;
+                        return m.Node(new Vec3(xs[a], ys[b], z), (int)body);
+                    }
+                    m.Add(ElementKind.Solid8, cell.Set, N(i, j, z0), N(i + 1, j, z0), N(i + 1, j + 1, z0), N(i, j + 1, z0),
+                        N(i, j, z1), N(i + 1, j, z1), N(i + 1, j + 1, z1), N(i, j + 1, z1));
+                }
+        }
+        void Layers(double z0, double z1, int n, Func<double, double, (string, Body)?> what)
+        { for (int k = 0; k < n; k++) Layer(z0 + (z1 - z0) * k / n, z0 + (z1 - z0) * (k + 1) / n, what); }
+        int Count(double length, double size) => Math.Max(1, (int)Math.Ceiling(length / size - 0.3));
+
+        Layers(-g.Tp - lc, -g.Tp, Count(lc, 1.5 * h), (x, y) =>
+            Math.Abs(x) < col.H / 2 && Math.Abs(y) < col.B / 2 && (Math.Abs(x) > col.H / 2 - col.T || Math.Abs(y) > col.B / 2 - col.T) ? ("COLWALL", Body.Support) : null);
+        // Two layers give a plate its correct plastic bending resistance.
+        Layers(-g.Tp, 0, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(x) < g.Lp / 2 && Math.Abs(y) < g.Bp / 2 ? ("PLATE", Body.Support) : null);
+        Layers(0, beam.Tf, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(y) < beam.B / 2 ? ("BFLANGE", Body.Beam) : null);
+        Layers(beam.Tf, beam.H - beam.Tf, Count(beam.H - 2 * beam.Tf, h), (x, y) =>
+            Math.Abs(y) < tw2 ? ("WEB", Body.Beam) : Math.Abs(x) < stiffX && Math.Abs(y) < stiffY ? ("STIFF", Body.Beam) : null);
+        Layers(beam.H - beam.Tf, beam.H, 1, (x, y) => Math.Abs(y) < beam.B / 2 ? ("TFLANGE", Body.Beam) : null);
+        AddHeads(0.8 * g.Bolt.D, beam.Tf, Body.Beam);
+        AddHeads(-0.65 * g.Bolt.D, -g.Tp, Body.Support);
+
+        void AddHeads(double height, double z, Body body)
+        {
+            // Separate nodes above the steel: a head next to a web or stiffener must not stick to it.
+            for (int i = 0; i + 1 < xs.Count; i++)
+                for (int j = 0; j + 1 < ys.Count; j++)
+                {
+                    if (!InHead((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)) continue;
+                    int On(int a, int b) => m.Node(new Vec3(xs[a], ys[b], z), (int)body);
+                    int Off(int a, int b) => m.Node(new Vec3(xs[a], ys[b], z + height), (int)Body.Bolt);
+                    var near4 = new[] { On(i, j), On(i + 1, j), On(i + 1, j + 1), On(i, j + 1) };
+                    var far4 = new[] { Off(i, j), Off(i + 1, j), Off(i + 1, j + 1), Off(i, j + 1) };
+                    m.Add(ElementKind.Solid8, "HEADS", height > 0 ? near4.Concat(far4).ToArray() : far4.Concat(near4).ToArray());
+                }
         }
 
-        // Column walls: grids along the wall need the corner coordinates ±xc / ±yc.
-        var yWall = FeMesh.Grid(-yc, yc, h, yKeys);
-        var xWall = FeMesh.Grid(-xc, xc, h, xKeys);
-        m.Plate("COLWALL", yWall, zCol, (y, z) => new Vec3(xc, y, z));
-        m.Plate("COLWALL", yWall, zCol, (y, z) => new Vec3(-xc, y, z));
-        m.Plate("COLWALL", xWall, zCol, (x, z) => new Vec3(x, yc, z));
-        m.Plate("COLWALL", xWall, zCol, (x, z) => new Vec3(x, -yc, z));
+        foreach (double x in xs)
+            foreach (double y in ys)
+                if (m.FindNode(new Vec3(x, y, 0), (int)Body.Support) is { } low && m.FindNode(new Vec3(x, y, 0), (int)Body.Beam) is { } up)
+                    m.Add(ElementKind.Gap, "CONTACT", low, up);
 
-        m.ShellSections.Add(new ShellSection("PLATE", g.Tp, "PLATESTEEL"));
-        m.ShellSections.Add(new ShellSection("BFLANGE", beam.Tf, "BEAMSTEEL"));
-        m.ShellSections.Add(new ShellSection("TFLANGE", beam.Tf, "BEAMSTEEL"));
-        m.ShellSections.Add(new ShellSection("WEB", beam.Tw, "BEAMSTEEL"));
-        if (g.Stiffeners is { } st) m.ShellSections.Add(new ShellSection("STIFF", st.Ts, "PLATESTEEL"));
-        m.ShellSections.Add(new ShellSection("COLWALL", col.T, "COLSTEEL"));
+        foreach (string set in new[] { "PLATE", "STIFF" }) m.Materials[set] = "PLATESTEEL";
+        foreach (string set in new[] { "BFLANGE", "TFLANGE", "WEB" }) m.Materials[set] = "BEAMSTEEL";
+        m.Materials["COLWALL"] = "COLSTEEL";
+        var bolts = new[] { (-bx, -by), (-bx, by), (bx, -by), (bx, by) }.Select(b => (BoltName(b.Item1, b.Item2), b.Item1, b.Item2)).ToList();
+        foreach (string set in bolts.Select(b => b.Item1).Append("HEADS")) m.Materials[set] = "BOLTSTEEL";
 
-        // Bolts
-        var bolts = new List<(int, int, double, double)>();
-        foreach (var sx in new[] { -1, 1 })
-            foreach (var sy in new[] { -1, 1 })
-            {
-                double x = sx * g.P / 2, y = sy * g.G / 2;
-                int np = m.FindNode(new Vec3(x, y, zP)) ?? throw new InvalidOperationException("Bolt not on plate grid.");
-                int nf = m.FindNode(new Vec3(x, y, zBf)) ?? throw new InvalidOperationException("Bolt not on flange grid.");
-                m.Add(ElementKind.Beam2, "BOLTS", np, nf);
-                bolts.Add((np, nf, x, y));
-            }
+        void End(string name, Vec3 centre, Func<Vec3, bool> select) =>
+            m.Ends[name] = new CutEnd(name, centre, Enumerable.Range(1, m.NodeCount).Where(i => select(m.Nodes[i])).ToList());
+        End("COLUMN", new Vec3(0, 0, -g.Tp - lc), p => Math.Abs(p.Z + g.Tp + lc) < 1e-3);
+        End("BEAM_NEG", new Vec3(-ls, 0, beam.H / 2), p => Math.Abs(p.X + ls) < 1e-3);
+        End("BEAM_POS", new Vec3(ls, 0, beam.H / 2), p => Math.Abs(p.X - ls) < 1e-3);
+        return new Result(m, bolts, ls, lc);
+    }
 
-        // Contact: every coincident plate/flange node pair except at the bolts
-        var boltPlateNodes = new HashSet<int>(bolts.Select(b => b.Item1));
-        foreach (var x in xPlate)
-            foreach (var y in yPlate)
-            {
-                if (Math.Abs(y) > beam.B / 2 + 1e-6) continue;
-                int np = m.FindNode(new Vec3(x, y, zP))!.Value;
-                if (boltPlateNodes.Contains(np)) continue;
-                int? nf = m.FindNode(new Vec3(x, y, zBf));
-                if (nf is int f) m.Add(ElementKind.Gap, "CONTACT", np, f);
-            }
-
-        // Rigid bodies
-        int Rigid(string name, Func<Vec3, bool> select, Vec3 refPos)
+    /// <summary>Coordinates from lo to hi that include every key in range, with steps up to about size(x).</summary>
+    public static List<double> Grid(double lo, double hi, IEnumerable<double> keys, Func<double, double> size)
+    {
+        var k = keys.Where(x => x > lo + 1e-3 && x < hi - 1e-3).Append(lo).Append(hi).Select(x => Math.Round(x, 3)).Distinct().OrderBy(x => x).ToList();
+        var result = new List<double> { k[0] };
+        for (int i = 1; i < k.Count; i++)
         {
-            var nodes = Enumerable.Range(1, m.NodeCount).Where(i => select(m.Nodes[i])).ToList();
-            int r = m.FreeNode(refPos), rot = m.FreeNode(refPos);
-            m.RigidBodies.Add(new RigidBody(name, r, rot, nodes));
-            m.AddToNodeSet(name, new[] { r });
-            m.AddToNodeSet(name + "_ROT", new[] { rot });
-            return r;
+            double a = k[i - 1], b = k[i];
+            int n = Math.Max(1, (int)Math.Ceiling((b - a) / size((a + b) / 2) - 0.3));
+            for (int s = 1; s <= n; s++) result.Add(Math.Round(a + (b - a) * s / n, 3));
         }
-        double zColBottom = zP - lc;
-        int colRef = Rigid("COLREF", p => Math.Abs(p.Z - zColBottom) < 1e-3, new Vec3(0, 0, zColBottom));
-        int beamNeg = Rigid("BEAMREF_NEG", p => Math.Abs(p.X + ls) < 1e-3 && p.Z > 0, new Vec3(-ls, 0, beam.H / 2));
-        int beamPos = Rigid("BEAMREF_POS", p => Math.Abs(p.X - ls) < 1e-3 && p.Z > 0, new Vec3(ls, 0, beam.H / 2));
-
-        return new Result(m, colRef, beamNeg, beamPos, bolts, ls, lc);
+        return result;
     }
 }

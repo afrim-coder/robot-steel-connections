@@ -4,6 +4,7 @@ using System.Linq;
 using RobotOM;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
+using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
@@ -76,10 +77,14 @@ public sealed class RobotModelReader
         var selection = Structure.Selections.Get(IRobotObjectType.I_OT_NODE);
         if (selection.Count != 1)
             return NodeReport.Problem(selection.Count == 0
-                ? "Select one node in Robot, then click \"Read selected node\"."
+                ? "Select one node in Robot, then click \"Read node\"."
                 : $"{selection.Count} nodes are selected. Select only one.");
-        int node = selection.Get(1);
+        return ReadNode(selection.Get(1));
+    }
 
+    /// <summary>Reads one node, whatever is selected. Changes nothing in the model.</summary>
+    public NodeReport ReadNode(int node)
+    {
         var warnings = new List<string>();
         var status = Structure.Results.Status;
         if (status == IRobotResultStatusType.I_RST_NONE)
@@ -103,8 +108,38 @@ public sealed class RobotModelReader
         var input = joint is null ? null : CapPlateInput.TryCreate(joint, out reason);
         return new NodeReport(node, rows, warnings, joint, reason, input)
         {
+            ReadCuts = joint is null ? null : (name, beam, column) => FemLoads(joint, name, beam, column),
+            BarLengths = joint is null ? (0, 0) : (Math.Min(Length(joint.BeamA.Bar), Length(joint.BeamB.Bar)), Length(joint.Column.Bar)),
             ProjectName = _robot.Project.Name, ModelFile = _robot.Project.FileName, RobotVersion = _robot.ProgramVersion,
         };
+    }
+
+    private double Length(int bar) => ((IRobotBar)Structure.Bars.Get(bar)).Length * 1e3;
+
+    /// <summary>Loads on the FEM model: bar forces at the node and at the cuts. Distances in mm.</summary>
+    private CapPlateFemLoads FemLoads(BeamOverColumn joint, string caseName, double beam, double column)
+    {
+        int number = UlsCombinations().First(c => $"{c.Number}: {c.Name}" == caseName).Number;
+        return CapPlateFemLoads.From(caseName, Cut(joint.BeamA, number, beam), Cut(joint.BeamB, number, beam), Cut(joint.Column, number, column));
+    }
+
+    private BarCut Cut(JointMember m, int caseNumber, double distance)
+    {
+        var bar = (IRobotBar)Structure.Bars.Get(m.Bar);
+        double part = distance / (bar.Length * 1e3);
+        double[] At(double pos)
+        {
+            var d = Structure.Results.Bars.Forces.Value(m.Bar, caseNumber, pos);
+            return new[] { d.FX, d.FY, d.FZ, d.MX * 1e3, d.MY * 1e3, d.MZ * 1e3 };
+        }
+        bar.GetLocalMtx(out double m00, out double m01, out double m02, out double m10, out double m11, out double m12,
+            out double m20, out double m21, out double m22);
+        int toEnd = m.NodeIsStart ? 1 : -1;
+        bool Near(double a, double b, double c) => Math.Abs(a - toEnd * m.Dx) + Math.Abs(b - toEnd * m.Dy) + Math.Abs(c - toEnd * m.Dz) < 0.01;
+        var (x, y, z) = Near(m00, m01, m02) ? (new Vec3(m00, m01, m02), new Vec3(m10, m11, m12), new Vec3(m20, m21, m22))
+            : Near(m00, m10, m20) ? (new Vec3(m00, m10, m20), new Vec3(m01, m11, m21), new Vec3(m02, m12, m22))
+            : throw new InvalidOperationException($"The local axes of bar {m.Bar} could not be read.");
+        return new BarCut(m.NodeIsStart, x, y, z, At(m.NodeIsStart ? 0 : 1), At(m.NodeIsStart ? part : 1 - part));
     }
 
     private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)

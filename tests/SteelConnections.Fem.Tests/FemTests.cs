@@ -21,36 +21,55 @@ public class FemTests
         Stiffeners: new BearingStiffenerPair(90, 15, 25), StiffenerWeldThroat: 5);
 
     [Fact]
-    public void Mesh_has_bolts_contact_and_rigid_bodies()
+    public void Parts_are_joined_where_they_are_welded_and_only_touch_elsewhere()
     {
-        var r = CapPlateMesher.Build(Node22, Proposed);
-        Assert.Equal(4, r.Bolts.Count);
-        Assert.Equal(4, r.Mesh.InSet("BOLTS").Count());
-        Assert.True(r.Mesh.InSet("CONTACT").Count() > 100);
-        Assert.True(r.Mesh.InSet("STIFF").Any());
-        Assert.Equal(3, r.Mesh.RigidBodies.Count);
-        Assert.All(r.Mesh.RigidBodies, rb => Assert.NotEmpty(rb.Nodes));
-        // column walls share nodes with the cap plate (welded): every wall-top node must be a plate node
-        double zP = -Proposed.Tp / 2;
-        var plateNodes = r.Mesh.InSet("PLATE").SelectMany(e => e.Nodes).ToHashSet();
-        var wallTop = r.Mesh.InSet("COLWALL").SelectMany(e => e.Nodes)
-            .Where(n => System.Math.Abs(r.Mesh.Nodes[n].Z - zP) < 1e-6).Distinct().ToList();
-        Assert.NotEmpty(wallTop);
-        Assert.All(wallTop, n => Assert.Contains(n, plateNodes));
-        // web shares nodes with both flanges
-        var web = r.Mesh.InSet("WEB").SelectMany(e => e.Nodes).ToHashSet();
-        Assert.Contains(r.Mesh.InSet("BFLANGE").SelectMany(e => e.Nodes), web.Contains);
+        var m = CapPlateMesher.Build(Node22, Proposed).Mesh;
+        System.Collections.Generic.HashSet<int> Of(string set) => m.InSet(set).SelectMany(e => e.Nodes).ToHashSet();
+        Assert.True(m.InSet("CONTACT").Count() > 100);
+        Assert.True(Of("PLATE").Overlaps(Of("COLWALL")));
+        foreach (var set in new[] { "BFLANGE", "TFLANGE", "STIFF" }) Assert.True(Of("WEB").Overlaps(Of(set)));
+        Assert.False(Of("PLATE").Overlaps(Of("BFLANGE")));
+        foreach (var bolt in new[] { "BOLT1", "BOLT2", "BOLT3", "BOLT4" }) Assert.True(Of(bolt).Overlaps(Of("HEADS")));
+    }
+
+    [Fact]
+    public void Parts_have_their_real_volume()
+    {
+        var m = CapPlateMesher.Build(Node22, Proposed).Mesh;
+        double Volume(string set) => m.InSet(set).Sum(e => { var d = m.Nodes[e.Nodes[6]] - m.Nodes[e.Nodes[0]]; return d.X * d.Y * d.Z; });
+        Assert.All(m.Elements.Where(e => e.Kind == ElementKind.Solid8), e => { var d = m.Nodes[e.Nodes[6]] - m.Nodes[e.Nodes[0]]; Assert.True(d.X > 0 && d.Y > 0 && d.Z > 0); });
+        Assert.Equal(760 * 200 * 10, Volume("TFLANGE"), 0);
+        Assert.Equal(760 * 6.5 * 170, Volume("WEB"), 0);
+        Assert.Equal(2 * 90 * 15 * 170, Volume("STIFF"), 0);
+        Assert.Equal((100 * 100 - 75 * 75) * 200, Volume("COLWALL"), 0);
+        Assert.Equal(157 * 20, Volume("BOLT1"), 0);
+        Assert.InRange(Volume("PLATE") / ((210 * 200 - 4 * 157) * 10), 0.999, 1.001);
     }
 
     [Fact]
     public void Deck_contains_all_keywords()
     {
         var r = CapPlateMesher.Build(Node22, Proposed);
-        var mat = new FemMaterials(SteelGrade.S355, 10, SteelGrade.S355, 10, SteelGrade.S355, 12.5, System.Math.Sqrt(157 / System.Math.PI));
+        var mat = new FemMaterials(SteelGrade.S355, 10, SteelGrade.S355, 10, SteelGrade.S355, 12.5);
         var deck = CalculixDeck.Write(r, mat, new FemLoadCase("test", NodalLoad.Zero, new NodalLoad(0, 0, -100e3, 0, 0, 0)));
-        foreach (var k in new[] { "*NODE", "TYPE=S4", "TYPE=B31", "TYPE=GAPUNI", "*RIGID BODY", "*PLASTIC", "*GAP", "*STATIC", "*CLOAD", "PEEQ" })
+        foreach (var k in new[] { "*NODE", "TYPE=C3D8I", "TYPE=GAPUNI", "*PLASTIC", "*GAP", "*STATIC", "*CLOAD", "PEEQ" })
             Assert.Contains(k, deck);
-        Assert.Contains("BEAMREF_POS, 3, -1E+05", deck);
+    }
+
+    [Fact]
+    public void End_forces_add_up_to_the_given_force_and_moment()
+    {
+        var r = CapPlateMesher.Build(Node22, Proposed);
+        var load = new NodalLoad(1e3, 2e3, -3e4, 4e5, 5e7, 6e5);
+        var f = CalculixDeck.EndForces(r.Mesh, "BEAM_NEG", load);
+        var o = r.Mesh.Ends["BEAM_NEG"].Centre;
+        Assert.Equal(load.Fx, f.Sum(i => i.Force.X), 3);
+        Assert.Equal(load.Fy, f.Sum(i => i.Force.Y), 3);
+        Assert.Equal(load.Fz, f.Sum(i => i.Force.Z), 3);
+        var moment = f.Aggregate(default(Vec3), (sum, i) => sum + (r.Mesh.Nodes[i.Node] - o).Cross(i.Force));
+        Assert.Equal(load.Mx, moment.X, 1);
+        Assert.Equal(load.My, moment.Y, 1);
+        Assert.Equal(load.Mz, moment.Z, 1);
     }
 
     [Fact]

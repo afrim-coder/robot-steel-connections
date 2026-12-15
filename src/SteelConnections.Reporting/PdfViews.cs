@@ -37,9 +37,11 @@ internal static class PdfViews
             {
                 case Polygon p:
                     var pts = p.Points.Select(P).ToArray();
-                    if (p.Fill != Tone.None)
+                    if (p.Fill != Tone.None || p.Colour != null)
                     {
-                        var c = Colour(p.Fill, p.Light);
+                        var c = p.Colour is { } rgb
+                            ? XColor.FromArgb((int)((rgb >> 16 & 255) * p.Light), (int)((rgb >> 8 & 255) * p.Light), (int)((rgb & 255) * p.Light))
+                            : Colour(p.Fill, p.Light);
                         // Tiles of the 3D view get a hairline in their own colour, so no gaps show between them.
                         if (p.Stroke == Stroke.None) g.DrawPolygon(new XPen(c, 0.8), new XSolidBrush(c), pts, XFillMode.Winding);
                         else g.DrawPolygon(new XSolidBrush(c), pts, XFillMode.Winding);

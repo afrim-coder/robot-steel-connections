@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
+using System.Threading;
 
 namespace SteelConnections.Fem;
 
@@ -17,13 +19,22 @@ public sealed class CalculixRunner
         CcxPath = ccxPath; Threads = threads; Timeout = timeout ?? TimeSpan.FromMinutes(10);
     }
 
-    public sealed record RunOutput(bool Success, string WorkDir, string Job, string Log)
+    /// <summary>
+    /// Where the plugin looks for CalculiX: the path in the STEELCONNECTIONS_CCX environment variable,
+    /// otherwise ccx.exe in %LOCALAPPDATA%\SteelConnections\calculix.
+    /// </summary>
+    public static string DefaultPath => Environment.GetEnvironmentVariable("STEELCONNECTIONS_CCX") is { Length: > 0 } custom ? custom
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteelConnections", "calculix", "ccx.exe");
+
+    public sealed record RunOutput(bool Success, string WorkDir, string Job, string Log, bool Stopped = false)
     {
         public string FrdPath => Path.Combine(WorkDir, Job + ".frd");
         public string DatPath => Path.Combine(WorkDir, Job + ".dat");
     }
 
-    public RunOutput Run(string deck, string workDir, string job = "capplate")
+    /// <param name="onStep">Called with the load factor after every finished step. Return false to stop.</param>
+    public RunOutput Run(string deck, string workDir, string job = "capplate",
+        Func<double, bool>? onStep = null, CancellationToken cancel = default)
     {
         Directory.CreateDirectory(workDir);
         File.WriteAllText(Path.Combine(workDir, job + ".inp"), deck);
@@ -41,15 +52,45 @@ public sealed class CalculixRunner
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start CalculiX.");
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit((int)Timeout.TotalMilliseconds))
+        var clock = Stopwatch.StartNew();
+        double last = -1;
+        while (!p.WaitForExit(300))
         {
-            try { p.Kill(); } catch { /* already gone */ }
+            double reached = LoadReached(Path.Combine(workDir, job + ".sta"));
+            bool goOn = reached == last || onStep is null || onStep(reached);
+            last = reached;
+            if (!goOn)
+            {
+                try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
+                return new RunOutput(true, workDir, job, "Stopped by the caller.", Stopped: true);
+            }
+            if (!cancel.IsCancellationRequested && clock.Elapsed < Timeout) continue;
+            try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
+            cancel.ThrowIfCancellationRequested();
             return new RunOutput(false, workDir, job, "CalculiX timed out.\n" + stdout.Result);
         }
+        p.WaitForExit();
         string log = stdout.Result + stderr.Result;
         File.WriteAllText(Path.Combine(workDir, job + ".log"), log);
         bool ok = p.ExitCode == 0 && File.Exists(Path.Combine(workDir, job + ".frd"))
                   && !log.Split('\n').Any(l => l.Contains("*ERROR"));
         return new RunOutput(ok, workDir, job, log);
+    }
+
+    /// <summary>Load factor of the last finished increment, from the status file CalculiX keeps while running.</summary>
+    private static double LoadReached(string staFile)
+    {
+        try
+        {
+            using var reader = new StreamReader(new FileStream(staFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            double reached = 0;
+            while (reader.ReadLine() is { } line)
+            {
+                var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 7 && double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double time)) reached = time;
+            }
+            return reached;
+        }
+        catch (IOException) { return 0; }
     }
 }
