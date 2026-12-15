@@ -14,7 +14,7 @@ internal sealed class FemSurface
     /// Shading belongs to one side of that part, so its edges stay sharp.</summary>
     internal readonly record struct Corner(int Node, int Value, int Side);
 
-    public IReadOnlyList<(Corner[] Corners, bool Bolt)> Faces { get; }
+    public IReadOnlyList<(FeElement Element, Corner[] Corners, bool Bolt)> Faces { get; }
     public IReadOnlyList<(int A, int B, int FaceA, int FaceB)> Edges { get; }
     public int SideCount { get; }
     private readonly Dictionary<FemMap, double[]> _values = new();
@@ -27,7 +27,7 @@ internal sealed class FemSurface
         var mesh = r.Model.Mesh;
         var valueIndex = new Dictionary<(string, int), int>();
         var sideIndex = new Dictionary<(string, int, int), int>();
-        var faces = new List<(Corner[], bool)>();
+        var faces = new List<(FeElement, Corner[], bool)>();
         var edges = new Dictionary<(int, int), List<(int Face, string Set, int Side)>>();
         foreach (var (e, nodes) in mesh.Surface)
         {
@@ -48,7 +48,7 @@ internal sealed class FemSurface
                 if (!edges.TryGetValue(key, out var list)) edges[key] = list = new();
                 list.Add((faces.Count, e.Set, side));
             }
-            faces.Add((corners, mesh.Materials[e.Set] == "BOLTSTEEL"));
+            faces.Add((e, corners, mesh.Materials[e.Set] == "BOLTSTEEL"));
         }
         Faces = faces;
         SideCount = sideIndex.Count;

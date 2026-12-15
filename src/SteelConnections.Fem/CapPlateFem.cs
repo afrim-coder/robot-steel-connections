@@ -58,6 +58,15 @@ public sealed record FemBolt(double X, double Y, double Axial, double ShearX, do
     public double Shear => Math.Sqrt(ShearX * ShearX + ShearY * ShearY);
 }
 
+/// <summary>The largest values at one load step. Bolt forces in N.</summary>
+/// <param name="Iterations">Rounds CalculiX needed to find balance.</param>
+/// <param name="Cuts">How often CalculiX found no balance here and tried again with a smaller load step.</param>
+public sealed record FemStep(int Number, double Load, int Iterations, int Cuts, double MaxDisplacement, double MaxStress, string MaxStressPart,
+    double MaxPlasticStrain, string MaxStrainPart, double MaxBoltTension, double MaxBoltShear)
+{
+    public bool WithinLimit => MaxPlasticStrain <= FemLimits.PlasticStrainLimit;
+}
+
 /// <summary>Result of the last load step within the 5 % strain limit.</summary>
 public sealed class CapPlateFemResult
 {
@@ -91,6 +100,16 @@ public sealed class CapPlateFemResult
     /// <summary>Where the beam presses on the cap plate, and how hard (N). Only for runs without friction.</summary>
     public IEnumerable<(Vec3 At, double Force)> Contact() => Model.Mesh.InSet("CONTACT")
         .Select(e => (Model.Mesh.Nodes[e.Nodes[0]], CalculixDeck.GapStiffness * (Displacement[e.Nodes[0]].Z - Displacement[e.Nodes[1]].Z))).Where(c => c.Item2 > 0);
+    /// <summary>Every load step that CalculiX solved, also a last one over the strain limit.</summary>
+    public IReadOnlyList<FemStep> Steps { get; internal set; } = null!;
+    public FemMaterials Materials { get; internal set; } = null!;
+    public CapPlateFemLoads Loads { get; internal set; } = null!;
+    public double ElementSize { get; internal set; }
+    public int PlateLayers { get; internal set; }
+    public double Friction { get; internal set; }
+    /// <summary>What CalculiX wrote about itself and its warnings.</summary>
+    public string SolverVersion { get; internal set; } = "";
+    public IReadOnlyList<string> SolverWarnings { get; internal set; } = Array.Empty<string>();
     /// <summary>Upward reaction under the column and Robot's column force at the same load, N.</summary>
     public double ColumnReaction { get; internal set; }
     public double RobotColumnForce { get; internal set; }
@@ -124,12 +143,16 @@ public sealed class CapPlateFemResult
 public static class CapPlateFem
 {
     /// <summary>Cut positions that fit in the bars: beam half length and column length below the plate, mm.</summary>
-    public static CapPlateMesher.Options Size(CapPlateMembers m, CapPlateGeometry g, double shortestBeam, double columnLength)
+    /// <param name="elementSize">Element size near the joint, mm (2.5× that further out). 8 mm gives smooth results on
+    /// HEA200 / SHS100 joints in about a minute; 15 mm is the quick preview.</param>
+    public static CapPlateMesher.Options Size(CapPlateMembers m, CapPlateGeometry g, double shortestBeam, double columnLength,
+        double elementSize = 8)
     {
         double beam = Math.Max(2 * m.Beam.H, g.Lp / 2 + m.Beam.H), column = Math.Max(2 * m.Column.H, 200);
         beam = Math.Min(beam, 0.95 * shortestBeam); column = Math.Min(column, 0.95 * columnLength - m.Beam.H / 2 - g.Tp);
         if (beam < g.Lp / 2 + 20 || column < 50) throw new InvalidOperationException("The bars at this node are too short for an FEM model.");
-        return new CapPlateMesher.Options(ElementSize: 15, BeamHalfLength: beam, ColumnLength: column);
+        return new CapPlateMesher.Options(ElementSize: elementSize, BeamHalfLength: beam, ColumnLength: column,
+            PlateLayers: elementSize <= 10 ? 3 : 2);
     }
 
     /// <summary>Distance along the column from the node to the bottom cut. The node is at mid-height of the beam.</summary>
@@ -141,11 +164,12 @@ public static class CapPlateFem
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var model = CapPlateMesher.Build(mem, g, size);
         var materials = new FemMaterials(g.PlateSteel, g.Tp, mem.BeamSteel, mem.Beam.Tf, mem.ColumnSteel, mem.Column.T);
+        var strains = new StrainWatch(Path.Combine(workDir, "capplate.dat"));
         var runner = new CalculixRunner(ccxPath, Math.Max(1, Math.Min(8, Environment.ProcessorCount / 2)));
         var output = runner.Run(CalculixDeck.Write(model, materials, loads.Case, friction), workDir, onStep: load =>
         {
             progress?.Invoke(load);
-            return !StrainOver(Path.Combine(workDir, "capplate.dat"), FemLimits.PlasticStrainLimit);   // no need to go on to collapse
+            return !strains.Over(FemLimits.PlasticStrainLimit);   // no need to go on to collapse
         }, cancel: cancel);
         if (!File.Exists(output.DatPath) || !File.Exists(output.FrdPath)) throw new InvalidOperationException("CalculiX gave no results. " + LastError(output.Log));
 
@@ -154,27 +178,47 @@ public static class CapPlateFem
         using (var r = File.OpenText(output.DatPath)) dat = DatResults.Parse(r);
         var result = Read(model, g, loads, frd, dat, output, clock.Elapsed.TotalSeconds);
         result.Annex = na;
+        (result.Materials, result.Loads, result.ElementSize, result.PlateLayers, result.Friction) = (materials, loads, size.ElementSize, Math.Max(2, size.PlateLayers), friction);
         return result;
     }
 
-    /// <summary>Looks at the strains while CalculiX is still writing.</summary>
-    private static bool StrainOver(string datFile, double limit)
+    /// <summary>Looks at the strains while CalculiX is still writing. Reads only what is new since the last time.</summary>
+    private sealed class StrainWatch
     {
-        try
+        private readonly string _file;
+        private long _read;
+        private bool _strains, _over;
+        public StrainWatch(string file) => _file = file;
+
+        public bool Over(double limit)
         {
-            using var reader = new StreamReader(new FileStream(datFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-            bool strains = false;
-            while (reader.ReadLine() is { } line)
+            try
             {
-                if (line.Contains("for set")) { strains = line.Contains("equivalent plastic strain"); continue; }
-                if (!strains || line.Length < 20) continue;
-                int cut = line.TrimEnd().LastIndexOf(' ');
-                if (cut > 0 && double.TryParse(line.Substring(cut), System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out double v) && v > limit) return true;
+                using var file = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                file.Seek(_read, SeekOrigin.Begin);
+                var bytes = new byte[1 << 20];
+                int kept = 0;
+                while (!_over && file.Read(bytes, kept, bytes.Length - kept) is > 0 and int n)
+                {
+                    int end = Array.LastIndexOf(bytes, (byte)'\n', kept + n - 1, kept + n) + 1;   // whole lines only
+                    foreach (string line in System.Text.Encoding.ASCII.GetString(bytes, 0, end).Split('\n')) Look(line.TrimEnd(), limit);
+                    _read += end;
+                    kept = kept + n - end;
+                    Array.Copy(bytes, end, bytes, 0, kept);
+                }
             }
+            catch (IOException) { /* look again after the next step */ }
+            return _over;
         }
-        catch (IOException) { /* look again after the next step */ }
-        return false;
+
+        private void Look(string line, double limit)
+        {
+            if (line.Contains("for set")) { _strains = line.Contains("equivalent plastic strain"); return; }
+            if (!_strains || line.Length < 20) return;
+            int cut = line.LastIndexOf(' ');
+            if (cut > 0 && double.TryParse(line.Substring(cut), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double v) && v > limit) _over = true;
+        }
     }
 
     private static CapPlateFemResult Read(CapPlateMesher.Result model, CapPlateGeometry g, CapPlateFemLoads loads, FrdResults frd, DatResults dat,
@@ -212,8 +256,25 @@ public static class CapPlateFem
         var reaction = Rows(tables, "total force", "COLUMN").LastOrDefault();
         var (topStress, topStrain) = (s1.OrderByDescending(x => x.Value).First(), pe.OrderByDescending(x => x.Value).First());
 
+        // Largest values of every step. "ATT" in the status file ends in U for a try without balance.
+        var tries = CalculixRunner.Tries(Path.Combine(output.WorkDir, output.Job + ".sta"));
+        var all = steps.Select((s, i) =>
+        {
+            var st = Rows(s.Value, stress, "STEEL").Select(r => (Element: (int)r[0], Value: FrdResults.VonMises(new[] { r[2], r[3], r[4], r[5], r[7], r[6] }))).OrderByDescending(x => x.Value).First();
+            var sn = Rows(s.Value, strain, "STEEL").Select(r => (Element: (int)r[0], Value: Math.Max(0, r[r.Length - 1]))).OrderByDescending(x => x.Value).First();
+            var u = frd.Displacements.First(d => Math.Abs(d.Key - s.Key) < 1e-4).Value.Where(d => d.Key <= model.Mesh.NodeCount).Max(d => new Vec3(d.Value[0], d.Value[1], d.Value[2]).Length);
+            var bolts = BoltsAt(s.Value);
+            var mine = tries.Where(t => Math.Abs(t.Time - s.Key) < 1e-4 && t.Solved).ToList();
+            int number = mine.Count > 0 ? mine[mine.Count - 1].Increment : i + 1;
+            return new FemStep(number, s.Key, mine.Count > 0 ? mine[mine.Count - 1].Iterations : 0, tries.Count(t => t.Increment == number && !t.Solved), u,
+                st.Value, PartName(parts[st.Element]), sn.Value, sn.Value > 0 ? PartName(parts[sn.Element]) : "", Math.Max(0, bolts.Max(b => b.Axial)), bolts.Max(b => b.Shear));
+        }).ToList();
+        var log = output.Log.Split('\n').Select(l => l.Trim()).ToList();
+
         return new CapPlateFemResult
         {
+            Steps = all, SolverWarnings = log.Where(l => l.StartsWith("*WARNING")).ToList(),
+            SolverVersion = log.FirstOrDefault(l => l.StartsWith("CalculiX Version")) is { } version ? version.Split(',')[0] : "CalculiX",
             CaseName = loads.Case.Name, Geometry = g, Model = model, LoadFactor = Math.Min(1, time), Displacement = disp, Stress = s1, PlasticStrain = pe,
             NodeStress = FemSurface.AtNodes(model.Mesh, stresses), NodePlasticStrain = FemSurface.AtNodes(model.Mesh, strains),
             StopReason = time > 0.999 ? "" : within.Count < steps.Count || output.Stopped

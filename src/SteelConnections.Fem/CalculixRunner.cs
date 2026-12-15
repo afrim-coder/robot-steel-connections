@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Globalization;
@@ -62,7 +63,7 @@ public sealed class CalculixRunner
             if (!goOn)
             {
                 try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
-                return new RunOutput(true, workDir, job, "Stopped by the caller.", Stopped: true);
+                return new RunOutput(true, workDir, job, stdout.Result, Stopped: true);
             }
             if (!cancel.IsCancellationRequested && clock.Elapsed < Timeout) continue;
             try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
@@ -75,6 +76,21 @@ public sealed class CalculixRunner
         bool ok = p.ExitCode == 0 && File.Exists(Path.Combine(workDir, job + ".frd"))
                   && !log.Split('\n').Any(l => l.Contains("*ERROR"));
         return new RunOutput(ok, workDir, job, log);
+    }
+
+    /// <summary>Every try in the status file: increment, rounds, load factor reached, and whether it found balance.</summary>
+    internal static IReadOnlyList<(int Increment, int Iterations, double Time, bool Solved)> Tries(string staFile)
+    {
+        var tries = new List<(int, int, double, bool)>();
+        if (!File.Exists(staFile)) return tries;
+        foreach (string line in File.ReadAllLines(staFile))
+        {
+            var p = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length >= 7 && int.TryParse(p[1], out int increment) && int.TryParse(p[3], out int rounds)
+                && double.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double time))
+                tries.Add((increment, rounds, time, !p[2].EndsWith("U")));
+        }
+        return tries;
     }
 
     /// <summary>Load factor of the last finished increment, from the status file CalculiX keeps while running.</summary>

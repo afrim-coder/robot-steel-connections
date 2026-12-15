@@ -27,7 +27,8 @@ namespace SteelConnections.Fem;
 public sealed class CapPlateMesher
 {
     /// <param name="FittedBolts">Heads and nuts stuck to the steel, so no slip. Only to compare with.</param>
-    public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null, bool FittedBolts = false);
+    public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null, bool FittedBolts = false,
+        int PlateLayers = 3);   // elements through the cap plate and the bolted flange
 
     public sealed record Result(FeMesh Mesh, IReadOnlyList<(string Set, double X, double Y)> Bolts, double BeamHalfLength, double ColumnLength);
 
@@ -86,8 +87,8 @@ public sealed class CapPlateMesher
         Layers(-g.Tp - lc, -g.Tp, Count(lc, 1.5 * h), (x, y) =>
             Math.Abs(x) < col.H / 2 && Math.Abs(y) < col.B / 2 && (Math.Abs(x) > col.H / 2 - col.T || Math.Abs(y) > col.B / 2 - col.T) ? ("COLWALL", Body.Support) : null);
         // Two layers give a plate its correct plastic bending resistance.
-        Layers(-g.Tp, 0, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(x) < g.Lp / 2 && Math.Abs(y) < g.Bp / 2 ? ("PLATE", Body.Support) : null);
-        Layers(0, beam.Tf, 2, (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : x > from && Math.Abs(y) < beam.B / 2 ? ("BFLANGE", Body.Beam) : null);
+        Layers(-g.Tp, 0, Math.Max(2, opt.PlateLayers), (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : Math.Abs(x) < g.Lp / 2 && Math.Abs(y) < g.Bp / 2 ? ("PLATE", Body.Support) : null);
+        Layers(0, beam.Tf, Math.Max(2, opt.PlateLayers), (x, y) => InShank(x, y) ? (BoltName(x, y), Body.Bolt) : x > from && Math.Abs(y) < beam.B / 2 ? ("BFLANGE", Body.Beam) : null);
         Layers(beam.Tf, beam.H - beam.Tf, Count(beam.H - 2 * beam.Tf, h), (x, y) =>
             x > from && Math.Abs(y) < tw2 ? ("WEB", Body.Beam) : Math.Abs(x) < stiffX && Math.Abs(y) < stiffY ? ("STIFF", Body.Beam) : null);
         Layers(beam.H - beam.Tf, beam.H, 1, (x, y) => x > from && Math.Abs(y) < beam.B / 2 ? ("TFLANGE", Body.Beam) : null);
