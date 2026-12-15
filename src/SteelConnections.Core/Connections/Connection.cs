@@ -101,7 +101,7 @@ public abstract class ConnectionDesign
     /// <summary>Members and parts for the report: name and dimensions.</summary>
     public abstract IReadOnlyList<(string Name, string Text)> Inputs { get; }
 
-    /// <summary>Flat views, at most three.</summary>
+    /// <summary>Flat views, at most four.</summary>
     public abstract IReadOnlyList<View> Views();
     public abstract View View3D(double yaw = 35, double pitch = 18);
 }

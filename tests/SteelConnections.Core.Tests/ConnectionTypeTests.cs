@@ -32,6 +32,16 @@ public class ConnectionTypeTests
         Bar(18, true, -1, 0, 0, Hea200, -2.5, -0.1, -59.1, 88.5, -0.2), Bar(18, false, 1, 0, 0, Hea200, -2.5, 0.2, 129.6, 88.3, -0.2),
         Bar(21, false, 0, 1, 0, Hea200, -0.3, 0, -188.6, -0.7),
     });
+    /// <summary>Column 23 stands on beam 18, which runs on.</summary>
+    internal static JointInfo Node6() => new(6, new[]
+    {
+        Bar(23, true, 0, 0, 1, Shs, -122.3, 0, 0, 0), Bar(18, false, -1, 0, 0, Hea200, -2.5, 0, 108.4, 46.8), Bar(18, true, 1, 0, 0, Hea200, -2.5, 0, -14.0, 46.8),
+    });
+    /// <summary>Beam 17 ends between column 8 below and column 22 above.</summary>
+    internal static JointInfo Node16() => new(16, new[]
+    {
+        Bar(8, false, 0, 0, -1, Shs, -241.2, 0, 0, 0), Bar(22, true, 0, 0, 1, Shs, -118.6, 0, 0, 0), Bar(17, true, 0, 1, 0, Hea200, 0, 0, 122.6, -13.3),
+    });
     internal static JointInfo Node21() => new(21, new[] { Bar(11, true, 0, 0, 1, Shs, -489.8, 0.4, -2.2, 0) }, "Pinned");
 
     [Fact]
@@ -41,6 +51,8 @@ public class ConnectionTypeTests
         Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
         Assert.Equal("Fin plate", Fits(Node20()));
+        Assert.Equal("Cap plate", Fits(Node6()));
+        Assert.Equal("Cap plate", Fits(Node16()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air
         static string Fits(JointInfo j) => string.Join(", ", ConnectionTypes.All.Where(t => t.TryCreate(j, out _) != null).Select(t => t.Name));
     }
@@ -69,7 +81,7 @@ public class ConnectionTypeTests
         Assert.Empty(c.Warnings);   // shears balance, hardly any moment
         var d = c.Design(NationalAnnex.Netherlands);
         Assert.False(d.Passes);
-        Assert.Contains(d.Warnings, w => w.Contains("doubler"));
+        Assert.Contains(d.Warnings, w => w.Contains("deeper beam 21"));
         Assert.Equal(2, d.Views().Count);
         Assert.NotEmpty(d.View3D().Primitives);
 
@@ -98,7 +110,36 @@ public class ConnectionTypeTests
         v = c.Fields(e).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         v["extended"] = false;
         Assert.Equal(g, c.Geometry(v));
-        Assert.Contains(c.Verify(g with { NotchTop = 0 }, NationalAnnex.Netherlands).Warnings, w => w.Contains("top flange"));
+        Assert.Contains(c.Verify(g with { NotchTop = 0 }, NationalAnnex.Netherlands).Detailing, x => !x.Passes && x.Name.Contains("top notch"));
+        // A lower beam needs no top notch
+        var low = c.Verify(g with { NotchTop = 0, NotchBottom = 60, SecondaryTopDrop = 30 }, NationalAnnex.Netherlands);
+        Assert.DoesNotContain(low.Detailing, x => !x.Passes && x.Name.Contains("notch clears"));
+        Assert.Equal(low.Geometry, c.Geometry(c.Fields(low.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!)));
+    }
+
+    [Fact]
+    public void Columns_on_top_and_on_both_sides_get_their_own_forces()
+    {
+        var post = (CapPlateCase)ConnectionTypes.All[0].TryCreate(Node6(), out _)!;
+        Assert.Empty(post.Warnings);   // the beam shears equal the column force
+        Assert.Contains("on top", post.Title);
+        Assert.Equal((-122.3e3, 0), (post.Input.Forces[0].NColumn, post.Input.Forces[0].NOpposite));
+
+        var c = (StackedColumnCase)ConnectionTypes.All[0].TryCreate(Node16(), out _)!;
+        Assert.Empty(c.Warnings);      // 241.2 below = 118.6 above + 122.6 from the beam
+        Assert.Equal((-241.2e3, -118.6e3), (c.Below.Input.Forces[0].NColumn, c.Below.Input.Forces[0].NOpposite));
+        Assert.Equal((-118.6e3, -241.2e3), (c.Above.Input.Forces[0].NColumn, c.Above.Input.Forces[0].NOpposite));
+        Assert.Equal((8, 22), (c.Below.Joint.Column.Bar, c.Above.Joint.Column.Bar));
+        var d = c.Design(NationalAnnex.Netherlands);
+        var g = (StackedGeometry)d.Geometry;
+        Assert.Equal((g.Below.Stiffeners, g.Below.BeamEndDistance), (g.Above.Stiffeners, g.Above.BeamEndDistance));
+        Assert.Single(d.Governing, d.IsMemberCheck);
+        Assert.Equal(d.Governing.Count, d.Governing.Select(x => x.Name).Distinct().Count());
+        Assert.Equal(4, d.Views().Count);
+        Assert.NotEmpty(d.View3D().Primitives);
+
+        var wrong = Node16() with { Members = Node16().Members.Select(m => m.Bar == 22 ? Bar(22, true, 0, 0, 1, Shs, -50, 0, 0, 0) : m).ToArray() };
+        Assert.Single(ConnectionTypes.All[0].TryCreate(wrong, out _)!.Warnings);
     }
 
     [Fact]
@@ -112,9 +153,11 @@ public class ConnectionTypeTests
     [InlineData(21)]
     [InlineData(14)]
     [InlineData(20)]
+    [InlineData(6)]
+    [InlineData(16)]
     public void Ribbon_values_give_the_same_geometry(int node)
     {
-        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), 20 => Node20(), _ => Node21() }, out _)).First(x => x != null)!;
+        var c = ConnectionTypes.All.Select(t => t.TryCreate(node switch { 22 => Node22(), 14 => Node14(), 20 => Node20(), 6 => Node6(), 16 => Node16(), _ => Node21() }, out _)).First(x => x != null)!;
         var d = c.Design(NationalAnnex.Netherlands);
         var fields = c.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(d.Geometry, c.Geometry(fields));

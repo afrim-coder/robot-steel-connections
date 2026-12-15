@@ -70,7 +70,7 @@ public class BeamOverColumnTests
     {
         Check(new[] { Column }, "expected one beam");
         Check(new[] { Left, Right }, "one column");
-        Check(new[] { Bar(11, true, 0, 0, 1, Shs, -1, 0, 0), Left, Right }, "above the node");
+        Check(new[] { Column, Bar(12, false, 0, 0, -1, Shs, -1, 0, 0), Left, Right }, "same side");
         Check(new[] { Column, Left, Bar(21, true, 1, 0, 0, Hea200, 0, 1, 1) }, "at an angle");
         Check(new[] { Column, Left, Bar(21, true, 0, 1, 0, Hea200, 0, 1, 1) }, "same side");
         Check(new[] { Column, Left, Bar(21, true, 0, -1, 0, Hea200 with { Name = "HEA 220", H = 210 }, 0, 1, 1) }, "same I-section");

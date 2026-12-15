@@ -40,7 +40,8 @@ public static class ConnectionReport
         string sketch = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N") + ".pdf"), colours = Path.ChangeExtension(sketch, ".fem.pdf");
         try
         {
-            SaveSketch(sketch, d.Views().Concat(new[] { d.View3D() with { Title = "3D view" } }).ToList(), 2, 190);
+            var views = d.Views().Append(d.View3D() with { Title = "3D view" }).ToList();
+            SaveSketch(sketch, views, 2, views.Count > 4 ? 212 : 190);
             if (fem != null)
                 SaveSketch(colours, new[] { FemPlot.Create(fem, FemMap.Stress), FemPlot.Create(fem, FemMap.PlasticStrain), FemPlot.Create(fem, FemMap.Displacement) }, 1, 225);
             var renderer = new PdfDocumentRenderer { Document = Build(d, info, sketch, fem, colours) };

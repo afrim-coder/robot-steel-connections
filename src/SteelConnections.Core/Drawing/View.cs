@@ -33,8 +33,25 @@ public sealed class ViewBuilder
     /// <summary>Text height, mm.</summary>
     public double Text { get; set; } = 14;
 
+    /// <summary>Turns what is added next upside down: y becomes this height minus y. Text stays readable.</summary>
+    public double? Mirror { get; set; }
+
+    private Primitive Turned(Primitive p)
+    {
+        Pt M(Pt q) => new(q.X, Mirror!.Value - q.Y);
+        return Mirror is null ? p : p switch
+        {
+            Polygon g => g with { Points = g.Points.Select(M).ToList() },
+            Line l => new Line(M(l.A), M(l.B), l.Stroke),
+            Circle c => c with { Centre = M(c.Centre) },
+            Label t => t with { At = M(t.At) },
+            _ => p,
+        };
+    }
+
     public void Add(Primitive p)
     {
+        p = Turned(p);
         _items.Add(p);
         switch (p)
         {
@@ -64,7 +81,7 @@ public sealed class ViewBuilder
         Line(x0, fromY + gap, x0, y + gap, Stroke.Dimension); Line(x1, fromY + gap, x1, y + gap, Stroke.Dimension);
         Line(x0, y, x1, y, Stroke.Dimension);
         foreach (double x in new[] { x0, x1 }) Line(x - t, y - t, x + t, y + t, Stroke.Dimension);
-        Add(new Label(new Pt((x0 + x1) / 2, y + Text * 0.75), text, 0, Text));
+        Add(new Label(new Pt((x0 + x1) / 2, y + (Mirror is null ? 0.75 : -0.75) * Text), text, 0, Text));
     }
 
     /// <summary>Vertical dimension at position x, with extension lines from fromX.</summary>

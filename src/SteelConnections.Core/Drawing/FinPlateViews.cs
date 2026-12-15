@@ -7,7 +7,7 @@ namespace SteelConnections.Core.Drawing;
 
 /// <summary>
 /// Dimensioned views of a fin plate between two beams, to scale in mm. x along the beam that ends here, from the web face
-/// of the beam that runs on; y along the beam that runs on; z up from the top of both beams.
+/// of the beam that runs on; y along the beam that runs on; z up from the top of the beam that ends here.
 /// </summary>
 public static class FinPlateViews
 {
@@ -18,7 +18,7 @@ public static class FinPlateViews
     private static readonly (string Prefix, Part Part)[] Map =
     {
         ("Detailing: plate e", Part.Plate | Part.Bolts), ("Detailing: plate clears", Part.Plate), ("Detailing: secondary clear", Part.Secondary), ("Detailing: ductility", Part.Plate),
-        ("Detailing: notch", Part.Secondary), ("Detailing: ", Part.Bolts),
+        ("Detailing: notch", Part.Secondary), ("Detailing: top notch", Part.Secondary), ("Detailing: bottom notch", Part.Secondary), ("Detailing: ", Part.Bolts),
         ("Bolt group", Part.Bolts), ("Bearing, fin plate", Part.Plate), ("Bearing, secondary", Part.Secondary),
         ("Fin plate to primary", Part.Weld), ("Extended plate", Part.Weld), ("Fin plate", Part.Plate), ("Secondary", Part.Secondary), ("Primary", Part.Primary),
     };
@@ -38,9 +38,10 @@ public static class FinPlateViews
         double far = Shown(g), t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, top = -g.PlateTopFromBeamTop, low = top - g.Hp, end = End(g);
 
         // The beam that runs on, cut through
-        v.Rect(mid - p.B / 2, -p.Tf, mid + p.B / 2, 0, Tone.Column, Ink(bad, Part.Primary));
-        v.Rect(mid - p.B / 2, -p.H, mid + p.B / 2, -p.H + p.Tf, Tone.Column, Ink(bad, Part.Primary));
-        v.Rect(-p.Tw, -p.H + p.Tf, 0, -p.Tf, Tone.Column, Ink(bad, Part.Primary));
+        double lift = g.SecondaryTopDrop;
+        v.Rect(mid - p.B / 2, lift - p.Tf, mid + p.B / 2, lift, Tone.Column, Ink(bad, Part.Primary));
+        v.Rect(mid - p.B / 2, lift - p.H, mid + p.B / 2, lift - p.H + p.Tf, Tone.Column, Ink(bad, Part.Primary));
+        v.Rect(-p.Tw, lift - p.H + p.Tf, 0, lift - p.Tf, Tone.Column, Ink(bad, Part.Primary));
 
         // The beam that ends here, with its notches
         double upper = -g.NotchTop, under = -s.H + g.NotchBottom, notch = end + g.NotchLength;
@@ -70,13 +71,14 @@ public static class FinPlateViews
             v.Line(g.Z, z - r, g.Z, z + r, Stroke.Centre);
         }
 
-        double left = mid - p.B / 2, bottom = -Math.Max(p.H, s.H), first = Bolts(g).First(), last = Bolts(g).Last();
+        double left = mid - p.B / 2, bottom = Math.Min(lift - p.H, -s.H), first = Bolts(g).First(), last = Bolts(g).Last();
         v.DimV(first, 0, left - 1.5 * t, left, $"{g.FirstBoltFromTop:0.#}");
         if (g.Rows > 1) v.DimV(last, first, left - 1.5 * t, left, g.Rows > 2 ? $"{g.Rows - 1}×{g.P1:0.#}" : $"{g.P1:0.#}");
         v.DimV(low, top, left - 4 * t, left, $"{g.Hp:0.#}");
         v.DimH(0, g.Z, bottom - 2 * t, bottom, $"{g.Z:0.#}");
         v.DimH(g.Z, g.PlateWidth, bottom - 2 * t, bottom, $"{g.E2Plate:0.#}");
-        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(end, notch, 1.5 * t, 0, $"{g.NotchLength:0.#}");
+        if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(end, notch, lift + 1.5 * t, lift, $"{g.NotchLength:0.#}");
+        if (lift > 0) v.DimV(0, lift, left - 4 * t, left, $"{lift:0.#}");
         if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
         v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
         if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");
@@ -87,8 +89,8 @@ public static class FinPlateViews
         Note(g.PlateWidth - 4, top - 6, $"{g.Hp:0.#}×{g.PlateWidth:0.#}×{g.Tp:0.#} {g.PlateSteel}", Part.Plate);
         Note(g.Z, first, $"{g.Rows} × {g.Bolt} {g.BoltGrade}", Part.Bolts);
         Note(leg / 2, (top + low) / 2, $"a = {g.WeldThroat:0.#} both sides", Part.Weld);
-        ty = Math.Min(ty, -p.H + p.Tf / 2);
-        Note(mid + p.B / 2 - 6, -p.H + p.Tf / 2, p.Name, Part.Primary);
+        ty = Math.Min(ty, lift - p.H + p.Tf / 2);
+        Note(mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, Part.Primary);
         return v.Build("Side view of the beam that ends here");
     }
 
@@ -132,10 +134,11 @@ public static class FinPlateViews
         double far = Shown(g) + 60, leg = g.WeldThroat * Math.Sqrt(2), mid = -p.Tw / 2, web = s.Tw / 2, plate = -web - g.Tp, db = g.Bolt.D;
         double top = -g.PlateTopFromBeamTop, low = top - g.Hp, front = plate - 1.1 * db - 8, back = s.B / 2 + 60, end = End(g);
 
+        double drop = g.SecondaryTopDrop;
         // Beams stay in their own colour: red would hide the bolts. The flat views show them in red.
-        scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, -p.Tf, 0, Tone.Column);
-        scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, -p.H, -p.H + p.Tf, Tone.Column);
-        scene.Box(-p.Tw, 0, front, back, -p.H + p.Tf, -p.Tf, Tone.Column);
+        scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, drop - p.Tf, drop, Tone.Column);
+        scene.Box(mid - p.B / 2, mid + p.B / 2, front, back, drop - p.H, drop - p.H + p.Tf, Tone.Column);
+        scene.Box(-p.Tw, 0, front, back, drop - p.H + p.Tf, drop - p.Tf, Tone.Column);
         double notch = end + g.NotchLength, upper = -Math.Max(g.NotchTop, s.Tf), under = -s.H + Math.Max(g.NotchBottom, s.Tf);
         scene.Box(end, notch, -web, web, under, upper, Tone.Beam);
         scene.Box(notch, far, -web, web, -s.H + s.Tf, -s.Tf, Tone.Beam);

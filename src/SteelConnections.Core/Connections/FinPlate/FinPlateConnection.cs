@@ -64,7 +64,7 @@ public sealed class FinPlateCase : ConnectionCase
             foreach (var f in Joint.Forces.Where(f => Math.Abs(f.My) > SmallMoment * s.WplY * steel.Fy(s.Tf)))
                 list.Add($"{f.CaseName}: the beam end carries {M(Math.Abs(f.My))} kNm in Robot, but a fin plate works as a hinge. Add a release in the model or use a stiffer connection.");
             if (Math.Abs(Members.Primary.H - s.H) > 0.5)
-                list.Add("The beams have different depths. The design puts their tops at one level; in Robot their centre lines are at one level.");
+                list.Add("The beams have different depths. The design starts with their tops at one level; in Robot their centre lines are at one level. Set Level drop if needed.");
             return list;
         }
     }
@@ -78,9 +78,9 @@ public sealed class FinPlateCase : ConnectionCase
         var g = (FinPlateGeometry)geometry;
         var (p, s) = (Members.Primary, Members.Secondary);
         // Without notches in the design, show the ones needed, as a start for a plate that is not extended.
-        double clear = p.Tf + p.R, below = s.H - (p.H - clear);
+        double clear = p.Tf + p.R, below = s.H + g.SecondaryTopDrop - (p.H - clear);
         static double Up5(double x) => Math.Ceiling(x / 5) * 5;
-        var (nt, nb, nl) = g.Extended ? (Up5(clear), below > -1 ? Math.Max(0, Up5(below)) : 0, Up5((p.B - p.Tw) / 2 - g.Gap + 10)) : (g.NotchTop, g.NotchBottom, g.NotchLength);
+        var (nt, nb, nl) = g.Extended ? (Up5(Math.Max(0, clear - g.SecondaryTopDrop)), below > -1 ? Math.Max(0, Up5(below)) : 0, Up5((p.B - p.Tw) / 2 - g.Gap + 10)) : (g.NotchTop, g.NotchBottom, g.NotchLength);
         const string notched = "!extended";
         const string bolts = "Bolts, mm", plate = "Fin plate, mm", end = "Beam end, mm", notch = "Notches, mm";
         return new[]
@@ -89,7 +89,7 @@ public sealed class FinPlateCase : ConnectionCase
             FieldOf.Number(bolts, "p1", "Pitch p1", g.P1, 20, 300, 5), FieldOf.Number(bolts, "first", "First bolt", g.FirstBoltFromTop, 10, 1000, 5), FieldOf.Text(bolts, "from beam top"),
             FieldOf.Number(plate, "tp", "Thickness", g.Tp, 4, 40), FieldOf.Number(plate, "e1", "Edge e1", g.E1Plate, 10, 200, 5), FieldOf.Number(plate, "e2", "Edge e2", g.E2Plate, 10, 200, 5),
             FieldOf.Steel(plate, "steel", "Steel", g.PlateSteel), FieldOf.Number(plate, "a", "Weld a", g.WeldThroat, 3, 20), FieldOf.Check(plate, "extended", "Extended, no notches", g.Extended),
-            FieldOf.Number(end, "gap", "Gap", g.Gap, 0, 100), FieldOf.Number(end, "e2b", "Bolt to end", g.E2Beam, 10, 200, 5),
+            FieldOf.Number(end, "gap", "Gap", g.Gap, 0, 100), FieldOf.Number(end, "e2b", "Bolt to end", g.E2Beam, 10, 200, 5), FieldOf.Number(end, "drop", "Level drop", g.SecondaryTopDrop, 0, 1000, 5, notched),
             FieldOf.Number(notch, "nt", "Top", nt, 0, 500, 5, notched), FieldOf.Number(notch, "nb", "Bottom", nb, 0, 500, 5, notched), FieldOf.Number(notch, "nl", "Length", nl, 0, 1000, 5, notched),
         };
     }
@@ -101,7 +101,7 @@ public sealed class FinPlateCase : ConnectionCase
         double Notch(string key) => extended ? 0 : N(key);
         return new FinPlateGeometry(N("tp"), FieldOf.Steel(v["steel"]), BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), (int)Math.Round(N("rows")), N("p1"),
             N("first"), N("e1"), N("gap"), N("e2b"), N("e2"), N("a"), Notch("nt"), Notch("nb"), Notch("nl"),
-            extended, extended ? (Members.Primary.B - Members.Primary.Tw) / 2 : 0);
+            extended, extended ? (Members.Primary.B - Members.Primary.Tw) / 2 : 0, Notch("drop"));
     }
 }
 
@@ -119,25 +119,15 @@ public sealed class FinPlateResult : ConnectionDesign
     /// <summary>Without the twisting moment on the beam that runs on: it has no resistance to check against, so it is a warning.</summary>
     public override IReadOnlyList<CheckResult> Governing => Design.Outcome.Governing.Where(c => !double.IsInfinity(c.Rd)).ToList();
 
-    public override IReadOnlyList<string> Warnings => Clash().Concat(WeakWeb()).Concat(Twist()).ToList();
+    public override IReadOnlyList<string> Warnings => WeakWeb().Concat(Twist()).ToList();
 
     private IEnumerable<string> Twist() => Design.Outcome.Governing.Where(c => double.IsInfinity(c.Rd)).Select(c =>
         $"Not checked: beam {_case.Joint.Primary.Bar} is twisted by {Math.Abs(c.Ed) / 1e6:0.0} kNm, because the load comes from one side. A floor or another beam must hold it, or it must be strong enough itself.");
 
-    /// <summary>The calculation trusts the notches given. Say so when they do not clear the other beam's flanges.</summary>
-    private IEnumerable<string> Clash()
-    {
-        var (g, p, s) = (Design.Geometry, Design.Members.Primary, Design.Members.Secondary);
-        if (g.Extended) yield break;
-        double top = p.Tf, bottom = s.H - (p.H - p.Tf);
-        if (g.NotchTop < top) yield return $"Beam {_case.Joint.Secondary.Bar} runs into the top flange of beam {_case.Joint.Primary.Bar}. The top notch must be more than {top:0.#} mm.";
-        if (bottom > 0 && g.NotchBottom < bottom) yield return $"Beam {_case.Joint.Secondary.Bar} runs into the bottom flange of beam {_case.Joint.Primary.Bar}. The bottom notch must be more than {bottom:0.#} mm.";
-    }
-
     /// <summary>When the web left between the notches fails, no bolts or plate can repair it: say what can.</summary>
     private IEnumerable<string> WeakWeb() =>
         Design.Geometry is { NotchTop: > 0 } or { NotchBottom: > 0 } && Governing.Any(c => !c.Passes && c.Name.StartsWith("Secondary", StringComparison.Ordinal))
-            ? new[] { $"The notched web of beam {_case.Joint.Secondary.Bar} is too weak for this force. Consider a web doubler plate, a full-depth end plate with the flanges cut back, or a lower beam {_case.Joint.Secondary.Bar}." }
+            ? new[] { $"The web of beam {_case.Joint.Secondary.Bar} is too weak for a fin plate with this force. Consider a deeper beam {_case.Joint.Secondary.Bar}, or a connection with an end plate." }
             : Array.Empty<string>();
 
     public override string NotChecked => "Not checked: twisting of the beam that runs on, and lateral and local buckling of the notched beam.";
@@ -145,7 +135,8 @@ public sealed class FinPlateResult : ConnectionDesign
     public override IReadOnlyList<string> Limitations => new[]
     {
         "The connection is designed as a hinge. The end moment and the sideways shear from Robot are not designed for.",
-        "The tops of both beams are taken at one level. Check this against the drawings.",
+        Design.Geometry.SecondaryTopDrop > 0 ? $"The top of the beam that ends here is taken {Design.Geometry.SecondaryTopDrop:0.#} mm below the top of the other beam. Check this against the drawings."
+            : "The tops of both beams are taken at one level. Check this against the drawings.",
         "Twisting of the beam that runs on is not checked. The load comes from one side only.",
         "Lateral buckling and local buckling of the notched beam are not checked.",
     };
@@ -162,7 +153,7 @@ public sealed class FinPlateResult : ConnectionDesign
                 ("Beam that runs on (primary)", Beam(m.Primary, m.PrimarySteel)),
                 ("Fin plate", $"{g.Hp:0.#} × {g.PlateWidth:0.#} × {g.Tp:0.#} mm, {g.PlateSteel}. e1 = {g.E1Plate:0.#}, e2 = {g.E2Plate:0.#} mm. Top {g.PlateTopFromBeamTop:0.#} mm below the beam top"),
                 ("Bolts", $"{g.Rows} × {g.Bolt} {g.BoltGrade}" + (g.Rows > 1 ? $", p1 = {g.P1:0.#} mm" : "") + $". First bolt {g.FirstBoltFromTop:0.#} mm below the beam top. Holes {g.Bolt.D0:0.#} mm"),
-                ("Beam end", $"Gap {g.Gap:0.#} mm{(g.Extended ? " from the flange tips" : "")}, bolts {g.E2Beam:0.#} mm from the beam end, {g.Z:0.#} mm from the web of the beam that runs on"),
+                ("Beam end", $"Gap {g.Gap:0.#} mm{(g.Extended ? " from the flange tips" : "")}, bolts {g.E2Beam:0.#} mm from the beam end, {g.Z:0.#} mm from the web of the beam that runs on" + (g.SecondaryTopDrop > 0 ? $". Top {g.SecondaryTopDrop:0.#} mm below the top of the beam that runs on" : "")),
                 ("Weld", $"Fillet weld both sides{(g.Extended ? ", to the web and both flanges" : "")}, throat a = {g.WeldThroat:0.#} mm"),
                 ("Notches", g.Extended ? "None. The plate is extended past the flange tips" : $"Top {g.NotchTop:0.#} mm, bottom {g.NotchBottom:0.#} mm, length {g.NotchLength:0.#} mm"),
             };

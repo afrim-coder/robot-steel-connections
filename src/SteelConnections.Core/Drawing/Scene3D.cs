@@ -36,6 +36,8 @@ internal sealed class Scene3D
 
     /// <summary>Moves the next parts forward in the drawing order, mm.</summary>
     public double Bias { get; set; }
+    /// <summary>Turns the next upright parts upside down: z becomes this height minus z.</summary>
+    public double? Mirror { get; set; }
     /// <summary>Direction to the viewer: y and z part.</summary>
     public double EyeY => _toEye.Y;
     public double EyeZ => _toEye.Z;
@@ -66,6 +68,7 @@ internal sealed class Scene3D
 
     public void Box(double x0, double x1, double y0, double y1, double z0, double z1, Tone tone)
     {
+        if (Mirror is { } h) (z0, z1) = (h - z1, h - z0);
         V3 x = new(x1 - x0, 0, 0), y = new(0, y1 - y0, 0), z = new(0, 0, z1 - z0);
         V3 a = new(x0, y0, z0), e = new(x1, y1, z1);
         Face(a, x, z, tone); Face(a, z, y, tone); Face(a, y, x, tone);
@@ -73,8 +76,11 @@ internal sealed class Scene3D
         Face(e, y * -1, z * -1, tone); Face(e, z * -1, x * -1, tone);
     }
     /// <summary>Round or hexagonal part standing upright.</summary>
-    public void Prism(double cx, double cy, double r, int sides, double z0, double z1, Tone tone) =>
+    public void Prism(double cx, double cy, double r, int sides, double z0, double z1, Tone tone)
+    {
+        if (Mirror is { } h) (z0, z1) = (h - z1, h - z0);
         Prism(new V3(cx, cy, 0), new V3(1, 0, 0), new V3(0, 1, 0), new V3(0, 0, 1), r, sides, z0, z1, tone);
+    }
     /// <summary>The same lying along y.</summary>
     public void PrismY(double cx, double cz, double r, int sides, double y0, double y1, Tone tone) =>
         Prism(new V3(cx, 0, cz), new V3(0, 0, 1), new V3(1, 0, 0), new V3(0, 1, 0), r, sides, y0, y1, tone);

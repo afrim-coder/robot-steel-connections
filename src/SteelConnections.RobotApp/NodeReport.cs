@@ -68,7 +68,7 @@ public sealed class NodeReport
 
     /// <summary>FEM result of the design on screen, or null.</summary>
     public CapPlateFemResult? Fem { get; set; }
-    public bool CanRunFem => Design is CapPlateResult;
+    public bool CanRunFem => Design is CapPlateResult { HasFem: true };
     /// <summary>Reads the bar forces at the FEM model's cuts: joint, combination, beam half length and column length in mm.</summary>
     public Func<BeamOverColumn, string, double, double, CapPlateFemLoads>? ReadCuts { get; set; }
     /// <summary>Lengths of the shorter beam part and the column, mm.</summary>
@@ -77,7 +77,7 @@ public sealed class NodeReport
     /// <summary>Reads the loads from Robot and returns the calculation, which can run on another thread.</summary>
     public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName)
     {
-        if (Design is not CapPlateResult { Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
+        if (Design is not CapPlateResult { HasFem: true, Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
             throw new InvalidOperationException("There is no FEM for this connection.");
         string ccx = CalculixRunner.DefaultPath;
         if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
@@ -93,7 +93,7 @@ public sealed class NodeReport
     }
 
     public string FemText() => Design is null ? ""
-        : !CanRunFem ? $"There is no FEM for this type yet ({Design.Case.Type.Name.ToLowerInvariant()}). Only cap plates have it."
+        : !CanRunFem ? $"There is no FEM for this connection yet. Only a cap plate on one column below the beam has it."
         : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes a few minutes."
         : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
           + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";

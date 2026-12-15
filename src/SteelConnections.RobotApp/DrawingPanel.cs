@@ -64,8 +64,8 @@ public sealed class DrawingPanel : Control
     private Rectangle Cell(int i)
     {
         if (_enlarged >= 0) return i == _enlarged ? ClientRectangle : Rectangle.Empty;
-        int w = Width / 2, h = Height / ((Solid + 2) / 2);
-        return new Rectangle(i % 2 * w, i / 2 * h, i == Solid && i % 2 == 0 ? Width : w, h);   // the last one fills its row
+        int columns = Solid > 3 ? 3 : 2, w = Width / columns, h = Height / (Solid / columns + 1);
+        return new Rectangle(i % columns * w, i / columns * h, i == Solid ? Width - i % columns * w : w, h);   // the last one fills its row
     }
 
     private int CellAt(Point p) => Enumerable.Range(0, Solid + 1).FirstOrDefault(i => Cell(i).Contains(p));

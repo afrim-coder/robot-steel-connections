@@ -46,8 +46,8 @@ public sealed record CapPlateInput(CapPlateMembers Members, IReadOnlyList<CapPla
             new RhsSection(c.Section.Name, zAlongBeam ? c.Section.H : c.Section.B, zAlongBeam ? c.Section.B : c.Section.H, c.Section.Tw), columnSteel);
 
         var forces = joint.Forces.Select(f => zAlongBeam
-            ? new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVz, f.ColumnVy, f.ColumnMy, f.ColumnMz, f.BeamMyMax, VBeam: f.BeamVzMax)
-            : new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVy, f.ColumnVz, f.ColumnMz, f.ColumnMy, f.BeamMyMax, VBeam: f.BeamVzMax)).ToList();
+            ? new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVz, f.ColumnVy, f.ColumnMy, f.ColumnMz, f.BeamMyMax, VBeam: f.BeamVzMax, NOpposite: -f.OppositeCompression)
+            : new CapPlateForces(f.CaseName, -f.ColumnCompression, f.ColumnVy, f.ColumnVz, f.ColumnMz, f.ColumnMy, f.BeamMyMax, VBeam: f.BeamVzMax, NOpposite: -f.OppositeCompression)).ToList();
         return new CapPlateInput(members, forces);
     }
 

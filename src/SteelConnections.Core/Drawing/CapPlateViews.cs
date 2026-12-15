@@ -13,9 +13,33 @@ public static class CapPlateViews
 {
     private const double ColumnShown = 120;
 
-    public static IReadOnlyList<View> All(CapPlateDesign d) => new[] { Plan(d), Elevation(d), Section(d) };
+    /// <param name="above">The column stands on the beam: the same drawing upside down.</param>
+    public static IReadOnlyList<View> All(CapPlateDesign d, bool above = false) => new[]
+    {
+        Plan(d, above ? "Plan of the plate on the beam (beam below shown as lines)" : "Plan of cap plate (beam above shown as lines)"),
+        Elevation(d, above), Section(d, above),
+    };
 
-    public static View Plan(CapPlateDesign d)
+    /// <summary>A column below and one above the beam.</summary>
+    public static IReadOnlyList<View> Stacked(CapPlateDesign below, CapPlateDesign above)
+    {
+        ViewBuilder side = new(), section = new();
+        var bad = CapPlateParts.Failing(below) | CapPlateParts.Failing(above);
+        double half = Math.Max(Half(below), Half(above)), top = above.Geometry.Tp + ColumnShown;
+        BeamSide(side, below, half, bad, top);
+        BeamSection(section, below, bad);
+        foreach (var d in new[] { below, above })
+        {
+            side.Mirror = section.Mirror = d == below ? null : below.Members.Beam.H;
+            ColumnSide(side, d, half);
+            ColumnSection(section, d);
+        }
+        return new[] { side.Build("Side view, along the beam"), section.Build("Section across the beam"), Plan(below, "Plan of the plate below the beam"), Plan(above, "Plan of the plate on top of the beam") };
+    }
+
+    private static double Half(CapPlateDesign d) => Math.Max(d.Geometry.Lp, d.Members.Column.H) / 2 + 60;
+
+    public static View Plan(CapPlateDesign d, string title = "Plan of cap plate (beam above shown as lines)")
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         var v = new ViewBuilder();
@@ -58,52 +82,66 @@ public static class CapPlateViews
         v.Leader(g.P / 2, g.G / 2, tx, g.G / 2, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
         v.Leader(c.H / 2 + leg / 2, c.B / 4, tx, c.B / 4, $"a = {g.ColumnWeldThroat:0.#} all round", bad.HasFlag(CapPlatePart.ColumnWeld));
         v.Leader(lx - 4, -g.G / 2 + 2 * t, tx, -g.G / 2 + 2 * t, $"t = {g.Tp:0.#} {g.PlateSteel}", bad.HasFlag(CapPlatePart.Plate));
-        return v.Build("Plan of cap plate (beam above shown as lines)");
+        return v.Build(title);
     }
 
-    public static View Elevation(CapPlateDesign d)
+    public static View Elevation(CapPlateDesign d, bool above = false)
     {
-        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
-        var v = new ViewBuilder();
-        double half = Math.Max(g.Lp, c.H) / 2 + 60, leg = g.ColumnWeldThroat * Math.Sqrt(2), t = v.Text, from = -(g.BeamEndDistance ?? half);
+        var v = new ViewBuilder { Mirror = above ? d.Members.Beam.H : null };
+        BeamSide(v, d, Half(d), CapPlateParts.Failing(d), 0);
+        ColumnSide(v, d, Half(d));
+        return v.Build("Side view, along the beam");
+    }
 
-        v.Rect(-c.H / 2, -g.Tp - ColumnShown, c.H / 2, -g.Tp, Tone.Column);
+    public static View Section(CapPlateDesign d, bool above = false)
+    {
+        var v = new ViewBuilder { Mirror = above ? d.Members.Beam.H : null };
+        BeamSection(v, d, CapPlateParts.Failing(d));
+        ColumnSection(v, d);
+        return v.Build("Section across the beam");
+    }
+
+    /// <param name="onTop">Height of what stands on the beam: the dimension of the beam end goes above it.</param>
+    private static void BeamSide(ViewBuilder v, CapPlateDesign d, double half, CapPlatePart bad, double onTop)
+    {
+        var (g, b) = (d.Geometry, d.Members.Beam);
+        double t = v.Text, from = -(g.BeamEndDistance ?? half);
         v.Rect(from, 0, half, b.H, Tone.Beam, Ink(bad, CapPlatePart.Beam));
         v.Line(from, b.Tf, half, b.Tf, Ink(bad, CapPlatePart.Beam));
         v.Line(from, b.H - b.Tf, half, b.H - b.Tf, Ink(bad, CapPlatePart.Beam));
         if (g.Stiffeners is { } st)
+        {
             v.Rect(-st.Ts / 2, b.Tf, st.Ts / 2, b.H - b.Tf, StiffTone(bad), Ink(bad, CapPlatePart.Stiffeners));
+            v.Leader(st.Ts / 2, b.H / 2, half + 1.5 * t, b.H / 2, $"2 × {st.Bs:0.#}×{st.Ts:0.#}, a = {g.StiffenerWeldThroat:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
+        }
+        double left = Math.Min(from, -g.Lp / 2);
+        v.DimV(0, b.H, left - 1.5 * t, left, $"{b.Name}");
+        if (!g.IsBeamEnd) return;
+        v.DimH(from, 0, b.H + onTop + (onTop > 0 ? 4 : 1.5) * t, b.H + onTop, $"{-from:0.#}");
+        v.Line(0, -g.Tp - ColumnShown, 0, b.H + onTop + 8, Stroke.Centre);
+    }
+
+    /// <summary>Column below the beam with its plate, weld and bolts.</summary>
+    private static void ColumnSide(ViewBuilder v, CapPlateDesign d, double half)
+    {
+        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
+        double leg = g.ColumnWeldThroat * Math.Sqrt(2), t = v.Text, tx = half + 1.5 * t;
+        v.Rect(-c.H / 2, -g.Tp - ColumnShown, c.H / 2, -g.Tp, Tone.Column);
         v.Rect(-g.Lp / 2, -g.Tp, g.Lp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
         Welds(v, c.H, g.Tp, leg, bad);
         foreach (int s in new[] { -1, 1 }) Bolt(v, s * g.P / 2, g, b.Tf, bad);
 
-        double left = Math.Min(from, -g.Lp / 2);
-        v.DimV(0, b.H, left - 1.5 * t, left, $"{b.Name}");
-        if (g.IsBeamEnd)
-        {
-            v.DimH(from, 0, b.H + 1.5 * t, b.H, $"{-from:0.#}");
-            v.Line(0, -g.Tp - ColumnShown, 0, b.H + 8, Stroke.Centre);
-        }
         v.DimH(-c.H / 2, c.H / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"{c.H:0.#}");
-        double tx = half + 1.5 * t;
-        if (g.Stiffeners is { } s2)
-            v.Leader(s2.Ts / 2, b.H * 0.7, tx, b.H * 0.7, $"2 × {s2.Bs:0.#}×{s2.Ts:0.#}, a = {g.StiffenerWeldThroat:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
-        v.Leader(g.P / 2, b.Tf + g.Bolt.D * 0.4, tx, b.H * 0.3, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
+        v.Leader(g.P / 2, b.Tf + g.Bolt.D * 0.4, tx, b.H * 0.25, $"4 × {g.Bolt} {g.BoltGrade}", bad.HasFlag(CapPlatePart.Bolts));
         v.Leader(g.Lp / 2, -g.Tp / 2, tx, -g.Tp / 2 - t, $"{g.Lp:0.#}×{g.Bp:0.#}×{g.Tp:0.#}", bad.HasFlag(CapPlatePart.Plate));
         v.Leader(c.H / 2 + leg / 2, -g.Tp - leg / 2, tx, -g.Tp - 2.8 * t, $"a = {g.ColumnWeldThroat:0.#}", bad.HasFlag(CapPlatePart.ColumnWeld));
         v.Leader(c.H / 2 - c.T / 2, -g.Tp - ColumnShown * 0.75, tx, -g.Tp - ColumnShown * 0.75, c.Name);
-        return v.Build("Side view, along the beam");
     }
 
-    public static View Section(CapPlateDesign d)
+    private static void BeamSection(ViewBuilder v, CapPlateDesign d, CapPlatePart bad)
     {
-        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
-        var v = new ViewBuilder();
-        double leg = g.ColumnWeldThroat * Math.Sqrt(2), side = Math.Max(g.Bp, b.B) / 2, t = v.Text;
-
-        // Column cut through its middle: two walls.
-        v.Rect(-c.B / 2, -g.Tp - ColumnShown, c.B / 2, -g.Tp, Tone.None);
-        foreach (int s in new[] { -1, 1 }) v.Rect(s * c.B / 2, -g.Tp - ColumnShown, s * (c.B / 2 - c.T), -g.Tp, Tone.Column);
+        var (g, b) = (d.Geometry, d.Members.Beam);
+        double side = Math.Max(g.Bp, b.B) / 2, t = v.Text;
         if (g.Stiffeners is { } st)
             foreach (int s in new[] { -1, 1 })
             {
@@ -111,18 +149,27 @@ public static class CapPlateViews
                 v.Poly(StiffTone(bad), Ink(bad, CapPlatePart.Stiffeners), new(y0 + s * n, z0), new(y1, z0), new(y1, z1), new(y0 + s * n, z1), new(y0, z1 - n), new(y0, z0 + n));
             }
         v.Add(new Polygon(Profile(b), Tone.Beam, Ink(bad, CapPlatePart.Beam)));
+        v.DimV(0, b.H, -side - 1.5 * t, -side, $"{b.H:0.#}");
+        if (g.Stiffeners is { } s2)
+            v.Leader(b.Tw / 2 + s2.Bs * 0.8, b.H * 0.6, side + 1.5 * t, b.H * 0.6, $"{s2.Bs:0.#}×{s2.Ts:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
+    }
+
+    private static void ColumnSection(ViewBuilder v, CapPlateDesign d)
+    {
+        var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
+        double leg = g.ColumnWeldThroat * Math.Sqrt(2), side = Math.Max(g.Bp, b.B) / 2, t = v.Text;
+        // Column cut through its middle: two walls.
+        v.Rect(-c.B / 2, -g.Tp - ColumnShown, c.B / 2, -g.Tp, Tone.None);
+        foreach (int s in new[] { -1, 1 }) v.Rect(s * c.B / 2, -g.Tp - ColumnShown, s * (c.B / 2 - c.T), -g.Tp, Tone.Column);
         v.Rect(-g.Bp / 2, -g.Tp, g.Bp / 2, 0, Tone.Plate, Ink(bad, CapPlatePart.Plate));
         Welds(v, c.B, g.Tp, leg, bad);
         foreach (int s in new[] { -1, 1 }) Bolt(v, s * g.G / 2, g, b.Tf, bad);
 
-        v.DimH(-g.G / 2, g.G / 2, b.H + 2 * t, b.H, $"g = {g.G:0.#}");
-        v.DimH(-c.B / 2, c.B / 2, -g.Tp - ColumnShown - 1.5 * t, -g.Tp - ColumnShown, $"{c.B:0.#}");
+        double under = -g.Tp - ColumnShown;
+        v.DimH(-g.G / 2, g.G / 2, under - 4 * t, under, $"g = {g.G:0.#}");
+        v.DimH(-c.B / 2, c.B / 2, under - 1.5 * t, under, $"{c.B:0.#}");
         v.Leader(c.B / 2 - c.T / 2, -g.Tp - ColumnShown * 0.6, side + 1.5 * t, -g.Tp - ColumnShown * 0.6, $"t = {c.T:0.#}");
-        v.DimV(0, b.H, -side - 1.5 * t, -side, $"{b.H:0.#}");
         v.DimV(-g.Tp, 0, -side - 4 * t, -side, $"{g.Tp:0.#}");
-        if (g.Stiffeners is { } s2)
-            v.Leader(b.Tw / 2 + s2.Bs * 0.8, b.H * 0.6, side + 1.5 * t, b.H * 0.6, $"{s2.Bs:0.#}×{s2.Ts:0.#}", bad.HasFlag(CapPlatePart.Stiffeners));
-        return v.Build("Section across the beam");
     }
 
     // ---- shared parts

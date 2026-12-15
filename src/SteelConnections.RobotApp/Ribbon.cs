@@ -23,6 +23,14 @@ public sealed class Ribbon : Panel
         Controls.Add(_tabs);
     }
 
+    /// <summary>The height follows the page on screen, which can need a second row of groups in a narrow window.</summary>
+    public override Size GetPreferredSize(Size proposed)
+    {
+        int width = Parent?.ClientSize.Width ?? Width;
+        var page = _pages.Select(p => p.Page).FirstOrDefault(p => p.Visible) ?? _pages.Select(p => p.Page).FirstOrDefault();
+        return new Size(width, _tabs.PreferredSize.Height + (page?.GetPreferredSize(new Size(width, 0)).Height ?? 0));
+    }
+
     /// <summary>Returns the panel that holds the groups, so they can be changed later.</summary>
     public Control AddPage(string title, params RibbonGroup[] groups)
     {
