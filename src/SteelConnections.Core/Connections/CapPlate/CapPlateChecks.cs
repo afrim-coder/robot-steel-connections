@@ -51,37 +51,44 @@ public static class CapPlateChecks
         double ftEd = ftFromN + ftFromMy + ftFromMx;
         double fvEd = Math.Sqrt(f.Vx * f.Vx + f.Vy * f.Vy) / 4;
 
-        yield return bolt.Tension(ftEd);
+        // T-stub sizes, one bolt row (2 bolts) per T-stub
+        double eBeam = (beam.B - g.G) / 2;
+        double mPlate = (g.P - col.H) / 2 - 0.8 * g.ColumnWeldThroat * Math.Sqrt(2);
+        double leffPlate = Math.Min(g.Bp, 2 * TStub.LeffPerBolt(mPlate, g.E1, g.Bp / 2));
+        double mFlange = (g.G - beam.Tw) / 2 - 0.8 * beam.R;
+        double leffFlange = Math.Min(2 * Math.PI * mFlange, 4 * mFlange + 1.25 * eBeam);
+
+        // Bending of the flange or plate presses its edge down and adds prying force to the bolt
+        double qPlate = TStub.Prying(ftEd, leffPlate, g.Tp, fyPlate, mPlate, g.E1, na);
+        double qFlange = TStub.Prying(ftEd, leffFlange, beam.Tf, fyBeamF, mFlange, eBeam, na);
+        double q = Math.Max(qPlate, qFlange), ftBolt = ftEd + q;
+        CheckResult WithPrying(CheckResult c) => q <= 0 ? c : c with
+        {
+            Clause = c.Clause + ", §3.11", Formula = c.Formula + ",  Ft,Ed = Ft + Q (Q: elastic T-stub, or Table 6.2 mode 2)",
+            Substitution = c.Substitution + $"  |  Ft = {ftEd / 1e3:0.0} kN, Q = {q / 1e3:0.0} kN from the {(qFlange >= qPlate ? "beam flange" : "cap plate")} → Ft,Ed = {ftBolt / 1e3:0.0} kN",
+        };
+
+        yield return WithPrying(bolt.Tension(ftBolt));
         yield return bolt.Shear(fvEd);
-        yield return bolt.CombinedShearTension(fvEd, ftEd);
-        yield return Rename(bolt.PunchingShear(ftEd, g.Tp, fuPlate), "Punching shear, cap plate");
-        yield return Rename(bolt.PunchingShear(ftEd, beam.Tf, fuBeamF), "Punching shear, beam flange");
+        yield return WithPrying(bolt.CombinedShearTension(fvEd, ftBolt));
+        yield return WithPrying(Rename(bolt.PunchingShear(ftBolt, g.Tp, fuPlate), "Punching shear, cap plate"));
+        yield return WithPrying(Rename(bolt.PunchingShear(ftBolt, beam.Tf, fuBeamF), "Punching shear, beam flange"));
 
         // Bearing: shear direction varies by combination, so take the smaller edge/pitch values (corner bolt).
         var platePos = new BoltPosition(true, true, Math.Min(g.E1, g.E2Plate), Math.Min(g.E1, g.E2Plate),
             Math.Min(g.P, g.G), Math.Min(g.P, g.G));
-        double eBeam = (beam.B - g.G) / 2;
         var beamPos = new BoltPosition(true, true, eBeam, eBeam, Math.Min(g.P, g.G), Math.Min(g.P, g.G));
         yield return Rename(bolt.Bearing(fvEd, g.Tp, fuPlate, platePos), "Bearing, cap plate");
         yield return Rename(bolt.Bearing(fvEd, beam.Tf, fuBeamF, beamPos), "Bearing, beam flange");
 
-        // ---- T-stubs: one bolt row (2 bolts) per T-stub
+        // ---- T-stubs. Table 6.2 already includes prying, so these use the applied force.
         double ftRdRow = 2 * bolt.Tension(0).Rd;
         double rowForce = 2 * ftEd;
 
-        double mPlate = (g.P - col.H) / 2 - 0.8 * g.ColumnWeldThroat * Math.Sqrt(2);
         if (mPlate > 0)
-        {
-            double leffPlate = Math.Min(g.Bp, 2 * TStub.LeffPerBolt(mPlate, g.E1, g.Bp / 2));
             yield return TStub.Resistance("Cap plate in bending", leffPlate, g.Tp, fyPlate, mPlate, g.E1, ftRdRow, rowForce, na);
-        }
-
-        double mFlange = (g.G - beam.Tw) / 2 - 0.8 * beam.R;
         if (mFlange > 0)
-        {
-            double leffFlange = Math.Min(2 * Math.PI * mFlange, 4 * mFlange + 1.25 * eBeam);
             yield return TStub.Resistance("Beam flange in bending", leffFlange, beam.Tf, fyBeamF, mFlange, eBeam, ftRdRow, rowForce, na);
-        }
 
         // ---- Column-to-plate weld (simplified method), weld lines on the column's outer faces
         var weld = new FilletWeld(mem.ColumnSteel, Math.Min(col.T, g.Tp), na);

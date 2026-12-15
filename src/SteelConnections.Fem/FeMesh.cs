@@ -13,7 +13,7 @@ public readonly record struct Vec3(double X, double Y, double Z)
     public Vec3 Cross(Vec3 b) => new(Y * b.Z - Z * b.Y, Z * b.X - X * b.Z, X * b.Y - Y * b.X);
 }
 
-public enum ElementKind { Solid8, Gap }
+public enum ElementKind { Solid8, Gap, Spring }
 
 public sealed record FeElement(int Id, ElementKind Kind, int[] Nodes, string Set);
 
@@ -34,6 +34,8 @@ public sealed class FeMesh
     public IReadOnlyList<FeElement> Elements => _elements;
     /// <summary>Material name per element set.</summary>
     public Dictionary<string, string> Materials { get; } = new();
+    /// <summary>Per contact set: direction from the first to the second node, and the distance they can move before they touch.</summary>
+    public Dictionary<string, (Vec3 Direction, double Clearance)> Gaps { get; } = new();
     public Dictionary<string, CutEnd> Ends { get; } = new();
 
     private static (int, long, long, long) Key(Vec3 p, int body) =>

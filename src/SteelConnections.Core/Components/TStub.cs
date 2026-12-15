@@ -34,6 +34,24 @@ public static class TStub
             Math.Abs(ftEd), rd, "N");
     }
 
+    /// <summary>
+    /// Prying force Q per bolt (one bolt each side of the T-stub web). EN 1993-1-8 §3.11 asks for it but gives no formula.
+    /// Q is the larger of two values:
+    ///   elastic flange, clamped at the web, on a stiff bolt and a support at n:  Q = Ft · 3m² / (2n·(3m + n)),
+    ///   at most Mpl/n (hinge at the bolt line);
+    ///   balance of the T-stub once the hinge at the web has formed, as in mode 2 of Table 6.2:  Q = (Ft·m − Mpl) / n.
+    /// This is stricter than Table 6.2 alone, which lets the bolts stretch and shed part of the elastic prying.
+    /// </summary>
+    /// <param name="ft">Applied tension per bolt, without prying.</param>
+    public static double Prying(double ft, double leff, double tf, double fy, double m, double e, NationalAnnex na)
+    {
+        if (ft <= 0 || m <= 0) return 0;
+        double n = Math.Min(e, 1.25 * m);
+        double mpl = 0.25 * leff * tf * tf * fy / na.GammaM0;
+        double elastic = Math.Min(ft * 3 * m * m / (2 * n * (3 * m + n)), mpl / n);
+        return Math.Max(elastic, (ft * m - mpl) / n);
+    }
+
     /// <summary>Effective length per bolt for an end/edge bolt row: min(circular, non-circular) patterns, EN 1993-1-8 Table 6.6 (end plate, outer row).</summary>
     public static double LeffPerBolt(double m, double e, double maxWidth) =>
         Math.Min(Math.Min(2 * Math.PI * m, 4 * m + 1.25 * e), maxWidth);

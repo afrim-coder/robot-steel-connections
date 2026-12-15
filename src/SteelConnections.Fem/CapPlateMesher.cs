@@ -14,7 +14,8 @@ namespace SteelConnections.Fem;
 ///
 ///   beam, stiffeners     one body
 ///   cap plate, column    one body
-///   bolts                square shanks with the stress area, heads and nuts fixed to the steel outside
+///   bolts                square shanks with the stress area, not tightened; heads and nuts press on the steel and
+///                        can slide, the shank touches the hole edge after the hole clearance is used up
 ///   contact              compression-only gap elements between the two bodies at z = 0
 ///
 /// Shell elements were tried first. CalculiX joins crossing shells and bolts with rigid knots, which made
@@ -24,7 +25,8 @@ namespace SteelConnections.Fem;
 /// </summary>
 public sealed class CapPlateMesher
 {
-    public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null);
+    /// <param name="FittedBolts">Heads and nuts stuck to the steel, so no slip. Only to compare with.</param>
+    public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null, bool FittedBolts = false);
 
     public sealed record Result(FeMesh Mesh, IReadOnlyList<(string Set, double X, double Y)> Bolts, double BeamHalfLength, double ColumnLength);
 
@@ -69,7 +71,7 @@ public sealed class CapPlateMesher
                     int N(int a, int b, double z)
                     {
                         // Shanks hang free in their holes and join the steel only at the head and the nut.
-                        var body = cell.Body != Body.Bolt ? cell.Body : z >= beam.Tf - 1e-6 ? Body.Beam : z <= -g.Tp + 1e-6 ? Body.Support : Body.Bolt;
+                        var body = cell.Body != Body.Bolt || !opt.FittedBolts ? cell.Body : z >= beam.Tf - 1e-6 ? Body.Beam : z <= -g.Tp + 1e-6 ? Body.Support : Body.Bolt;
                         return m.Node(new Vec3(xs[a], ys[b], z), (int)body);
                     }
                     m.Add(ElementKind.Solid8, cell.Set, N(i, j, z0), N(i + 1, j, z0), N(i + 1, j + 1, z0), N(i, j + 1, z0),
@@ -98,7 +100,7 @@ public sealed class CapPlateMesher
                 for (int j = 0; j + 1 < ys.Count; j++)
                 {
                     if (!InHead((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)) continue;
-                    int On(int a, int b) => m.Node(new Vec3(xs[a], ys[b], z), (int)body);
+                    int On(int a, int b) => m.Node(new Vec3(xs[a], ys[b], z), (int)(opt.FittedBolts ? body : Body.Bolt));
                     int Off(int a, int b) => m.Node(new Vec3(xs[a], ys[b], z + height), (int)Body.Bolt);
                     var near4 = new[] { On(i, j), On(i + 1, j), On(i + 1, j + 1), On(i, j + 1) };
                     var far4 = new[] { Off(i, j), Off(i + 1, j), Off(i + 1, j + 1), Off(i, j + 1) };
@@ -110,6 +112,38 @@ public sealed class CapPlateMesher
             foreach (double y in ys)
                 if (m.FindNode(new Vec3(x, y, 0), (int)Body.Support) is { } low && m.FindNode(new Vec3(x, y, 0), (int)Body.Beam) is { } up)
                     m.Add(ElementKind.Gap, "CONTACT", low, up);
+
+        m.Gaps["CONTACT"] = (new Vec3(0, 0, 1), 0);
+        if (!opt.FittedBolts) FreeBolts();
+
+        void FreeBolts()
+        {
+            double clearance = (g.Bolt.D0 - g.Bolt.D) / 2;
+            m.Gaps["SEATS"] = (new Vec3(0, 0, 1), 0);
+            foreach (int n in Enumerable.Range(1, m.NodeCount).ToList())
+            {
+                var p = m.Nodes[n];
+                if (m.FindNode(p, (int)Body.Bolt) != n) continue;
+                bool top = Math.Abs(p.Z - beam.Tf) < 1e-6, bottom = Math.Abs(p.Z + g.Tp) < 1e-6;
+                if ((top || bottom) && m.FindNode(p, (int)(top ? Body.Beam : Body.Support)) is { } seat)
+                {
+                    m.Add(ElementKind.Gap, "SEATS", top ? seat : n, top ? n : seat);
+                    m.Add(ElementKind.Spring, "LOOSE", n, seat);   // very soft: keeps a loose bolt in place until it touches
+                }
+                if (p.Z >= beam.Tf - 1e-6 || p.Z <= -g.Tp + 1e-6 || Math.Abs(p.Z) < 1e-6) continue;
+                // Hole edge, in four directions. Not at z = 0, where both plates would push the same node.
+                if (m.FindNode(p, (int)(p.Z > 0 ? Body.Beam : Body.Support)) is not { } edge) continue;
+                double dx = Math.Abs(p.X) - bx, dy = Math.Abs(p.Y) - by;
+                foreach (var (d, sign, dir, axis) in new[] { (dx, Math.Sign(p.X), new Vec3(1, 0, 0), "X"), (dy, Math.Sign(p.Y), new Vec3(0, 1, 0), "Y") })
+                {
+                    if (Math.Abs(Math.Abs(d) - shank) > 1e-2) continue;
+                    int side = d > 0 ? sign : -sign;
+                    string set = "HOLE" + axis + (side > 0 ? "P" : "N");
+                    m.Gaps[set] = (new Vec3(side * dir.X, side * dir.Y, 0), clearance);
+                    m.Add(ElementKind.Gap, set, n, edge);
+                }
+            }
+        }
 
         foreach (string set in new[] { "PLATE", "STIFF" }) m.Materials[set] = "PLATESTEEL";
         foreach (string set in new[] { "BFLANGE", "TFLANGE", "WEB" }) m.Materials[set] = "BEAMSTEEL";

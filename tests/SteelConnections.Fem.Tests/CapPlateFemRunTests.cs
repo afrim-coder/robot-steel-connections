@@ -41,6 +41,15 @@ public class CapPlateFemRunTests
         Assert.InRange(Math.Abs(my) / 6661.4e3, 0.99, 1.01);
     }
 
+    /// <summary>Loads without the large column force, to see the prying: 22.2 kN per bolt from uplift or from the column moment.</summary>
+    private static CapPlateFemLoads Loads(string? name) => name switch
+    {
+        "uplift" => new(new FemLoadCase("Uplift 88.8 kN", NodalLoad.Zero, NodalLoad.Zero,
+            LineNeg: NodalLoad.Zero with { Fz = 44.4e3 }, LinePos: NodalLoad.Zero with { Fz = 44.4e3 }), NodalLoad.Zero with { Fz = -88.8e3 }),
+        "moment" => new(new FemLoadCase("Moment 6.66 kNm", NodalLoad.Zero with { My = 3330.7e3 }, NodalLoad.Zero with { My = 3330.7e3 }), NodalLoad.Zero),
+        _ => Node22(),
+    };
+
     /// <summary>Other connections for the same loads, to see that edits do not break the model. Set FEM_CASE to use one.</summary>
     private static (CapPlateMembers, CapPlateGeometry) Variant(string? name) => name switch
     {
@@ -56,20 +65,32 @@ public class CapPlateFemRunTests
     {
         if (!File.Exists(CalculixRunner.DefaultPath)) { _out.WriteLine("CalculiX not found, not run."); return; }
         double scale = double.Parse(Environment.GetEnvironmentVariable("FEM_SIZE") ?? "15");
-        string dir = Path.Combine(AppContext.BaseDirectory, "fem-node22-" + scale + Environment.GetEnvironmentVariable("FEM_CASE"));
+        string dir = Path.Combine(AppContext.BaseDirectory, "fem-node22-" + scale + string.Concat(new[] { "CASE", "LOAD", "FITTED", "MU" }.Select(v => Environment.GetEnvironmentVariable("FEM_" + v))));
         var (Members, Geometry) = Variant(Environment.GetEnvironmentVariable("FEM_CASE"));
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
-        var size = CapPlateFem.Size(Members, Geometry, 2257, 3000) with { ElementSize = scale };
-        var r = CapPlateFem.Run(Members, Geometry, size, Node22(), CalculixRunner.DefaultPath, dir);
+        var size = CapPlateFem.Size(Members, Geometry, 2257, 3000) with { ElementSize = scale, FittedBolts = Environment.GetEnvironmentVariable("FEM_FITTED") == "fitted" };
+        var loads = Loads(Environment.GetEnvironmentVariable("FEM_LOAD"));
+        double mu = double.Parse(Environment.GetEnvironmentVariable("FEM_MU") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+        var r = CapPlateFem.Run(Members, Geometry, size, loads, SteelConnections.Core.Codes.NationalAnnex.Netherlands, CalculixRunner.DefaultPath, dir, friction: mu);
         _out.WriteLine($"{r.Seconds:0} s, {r.Model.Mesh.Elements.Count} elements, load {r.LoadFactor:P1} {r.StopReason}");
         _out.WriteLine($"u {r.MaxDisplacement:0.00} mm, stress {r.MaxStress:0.0} in {r.MaxStressPart}, strain {r.MaxPlasticStrain:P2} in {r.MaxStrainPart}");
         _out.WriteLine($"column {r.ColumnReaction / 1e3:0.00} kN, Robot {r.RobotColumnForce / 1e3:0.00} kN, error {r.EquilibriumError:P2}");
-        foreach (var b in r.Bolts) _out.WriteLine($"bolt {b.X},{b.Y}: N {b.Axial / 1e3:0.0} kN, V {b.Shear / 1e3:0.0} kN");
+        foreach (var (load, bolts) in r.BoltSteps)
+            _out.WriteLine($"{load:P0} " + string.Join("  ", bolts.Select(b => $"[{b.X:0},{b.Y:0}] N {b.Axial / 1e3:0.0} Vx {b.ShearX / 1e3:0.0} Vy {b.ShearY / 1e3:0.0}")));
+        if (mu == 0)
+        {
+            double Press(Func<Vec3, bool> at) => r.Contact().Where(c => at(c.At)).Sum(c => c.Force) / 1e3;
+            double hx = Members.Column.H / 2 + 12, hy = Members.Column.B / 2 + 12;
+            _out.WriteLine($"contact: all {Press(_ => true):0.0} kN, over the column {Press(p => Math.Abs(p.X) < hx && Math.Abs(p.Y) < hy):0.0}, " +
+                $"beyond the bolts in x {Press(p => Math.Abs(p.X) > Geometry.P / 2):0.0}, beyond the bolts in y {Press(p => Math.Abs(p.Y) > Geometry.G / 2):0.0}");
+        }
+        foreach (var (name, b, c) in r.BoltChecks) _out.WriteLine($"FEM bolt check, {name}: {c.Utilization:P1} (bolt {b.X:0},{b.Y:0})");
         foreach (var part in r.Model.Mesh.Materials.Where(x => x.Value != "BOLTSTEEL" && r.Model.Mesh.InSet(x.Key).Any()).Select(x => x.Key))
         {
             var ids = r.Model.Mesh.InSet(part).Select(e => e.Id).ToList();
             _out.WriteLine($"{part,-8} stress {ids.Max(i => r.Stress[i]):0.0}, strain {ids.Max(i => r.PlasticStrain[i]):P2}");
         }
+        if (loads.Column.Fz != Node22().Column.Fz) return;
         Assert.InRange(r.EquilibriumError, -0.02, 0.02);
         Assert.True(r.MaxStress < 375);
     }

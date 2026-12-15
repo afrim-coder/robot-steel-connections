@@ -55,13 +55,13 @@ public sealed class NodeReport
         if (Design is null || ReadCuts is null) throw new InvalidOperationException("There is no connection to calculate.");
         string ccx = CalculixRunner.DefaultPath;
         if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
-        var (members, geometry) = (Design.Members, Design.Geometry);
+        var (members, geometry, annex) = (Design.Members, Design.Geometry, Design.Annex);
         var size = CapPlateFem.Size(members, geometry, BarLengths.Beam, BarLengths.Column);
         var loads = ReadCuts(caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(members, geometry, size));
         return (progress, cancel) =>
         {
             string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SteelConnections", "fem-" + Guid.NewGuid().ToString("N"));
-            try { return CapPlateFem.Run(members, geometry, size, loads, ccx, dir, progress, cancel); }
+            try { return CapPlateFem.Run(members, geometry, size, loads, annex, ccx, dir, progress, cancel); }
             finally { try { System.IO.Directory.Delete(dir, true); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } }
         };
     }

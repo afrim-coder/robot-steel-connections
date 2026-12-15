@@ -31,7 +31,7 @@ public static class CalculixDeck
     private static string F(double v) => v.ToString("0.######E+00", Inv);
 
     public static string Write(CapPlateMesher.Result model, FemMaterials mat, FemLoadCase load,
-        double gapStiffness = 1e6)
+        double friction = 0)
     {
         var m = model.Mesh;
         var sb = new StringBuilder();
@@ -44,9 +44,9 @@ public static class CalculixDeck
             sb.AppendLine($"{i}, {F(p.X)}, {F(p.Y)}, {F(p.Z)}");
         }
 
-        foreach (var grp in m.Elements.GroupBy(e => (e.Kind, e.Set)))
+        foreach (var grp in m.Elements.Where(e => friction == 0 || e.Set != "CONTACT").GroupBy(e => (e.Kind, e.Set)))
         {
-            sb.AppendLine($"*ELEMENT, TYPE={(grp.Key.Kind == ElementKind.Gap ? "GAPUNI" : "C3D8I")}, ELSET={grp.Key.Set}");
+            sb.AppendLine($"*ELEMENT, TYPE={grp.Key.Kind switch { ElementKind.Gap => "GAPUNI", ElementKind.Spring => "SPRING2", _ => "C3D8I" }}, ELSET={grp.Key.Set}");
             foreach (var e in grp) sb.AppendLine($"{e.Id}, {string.Join(", ", e.Nodes)}");
         }
         var sets = m.Elements.Select(e => e.Set).Distinct().ToList();
@@ -65,8 +65,20 @@ public static class CalculixDeck
         sb.AppendLine($"{F(SteelGrade.E)}, 0.3");
 
         foreach (string set in sets.Where(m.Materials.ContainsKey)) sb.AppendLine($"*SOLID SECTION, ELSET={set}, MATERIAL={m.Materials[set]}");
-        sb.AppendLine("*GAP, ELSET=CONTACT");
-        sb.AppendLine($"0., 0., 0., 1., , {F(gapStiffness)}, 1.E-3");
+        foreach (var gap in m.Gaps.Where(x => friction == 0 || x.Key != "CONTACT"))
+        {
+            sb.AppendLine($"*GAP, ELSET={gap.Key}");
+            sb.AppendLine($"{F(gap.Value.Clearance)}, {F(gap.Value.Direction.X)}, {F(gap.Value.Direction.Y)}, {F(gap.Value.Direction.Z)}, , {F(GapStiffness)}, 1.E-3");
+        }
+        if (sets.Contains("LOOSE"))
+        {
+            int next = m.Elements.Max(e => e.Id);
+            sb.AppendLine("*SPRING, ELSET=LOOSE").AppendLine("1, 1").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
+            sb.AppendLine("*ELEMENT, TYPE=SPRING2, ELSET=LOOSEY");
+            foreach (var e in m.InSet("LOOSE")) sb.AppendLine($"{++next}, {string.Join(", ", e.Nodes)}");
+            sb.AppendLine("*SPRING, ELSET=LOOSEY").AppendLine("2, 2").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
+        }
+        if (friction > 0) WriteFriction(sb, m, friction);
 
         sb.AppendLine("*BOUNDARY");
         sb.AppendLine("COLUMN, 1, 3");
@@ -93,6 +105,24 @@ public static class CalculixDeck
         sb.AppendLine("RF");
         sb.AppendLine("*END STEP");
         return sb.ToString();
+    }
+
+    /// <summary>Contact stiffness per node pair, N/mm.</summary>
+    internal const double GapStiffness = 1e6;
+    /// <summary>Holds loose bolts sideways, N/mm per node pair: well under 1 kN per bolt for 1 mm of slip.</summary>
+    private const double LooseStiffness = 5;
+
+    /// <summary>Surface contact with friction between plate and beam, in place of the frictionless gaps.</summary>
+    private static void WriteFriction(StringBuilder sb, FeMesh m, double mu)
+    {
+        foreach (var (name, set, face, level) in new[] { ("LOWER", "PLATE", "S2", 4), ("UPPER", "BFLANGE", "S1", 0) })
+        {
+            sb.AppendLine($"*SURFACE, NAME={name}, TYPE=ELEMENT");
+            foreach (var e in m.InSet(set).Where(e => Math.Abs(m.Nodes[e.Nodes[level]].Z) < 1e-6)) sb.AppendLine($"{e.Id}, {face}");
+        }
+        sb.AppendLine("*SURFACE INTERACTION, NAME=RUB").AppendLine("*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR").AppendLine("1.E+04, 1.E-02");
+        sb.AppendLine("*FRICTION").AppendLine($"{F(mu)}, 1.E+03");
+        sb.AppendLine("*CONTACT PAIR, INTERACTION=RUB, TYPE=SURFACE TO SURFACE").AppendLine("UPPER, LOWER");
     }
 
     private static void WriteSteel(StringBuilder sb, string name, SteelGrade g, double t)

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using SteelConnections.Core.Bolts;
+using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Reporting;
 
@@ -49,6 +51,12 @@ public sealed record CapPlateFemLoads(FemLoadCase Case, NodalLoad Column)
     }
 }
 
+/// <summary>Forces in one bolt at the contact plane, N. Tension is positive; shear is along (x) and across (y) the beam.</summary>
+public sealed record FemBolt(double X, double Y, double Axial, double ShearX, double ShearY)
+{
+    public double Shear => Math.Sqrt(ShearX * ShearX + ShearY * ShearY);
+}
+
 /// <summary>Result of the last load step within the 5 % strain limit.</summary>
 public sealed class CapPlateFemResult
 {
@@ -70,8 +78,13 @@ public sealed class CapPlateFemResult
     public double MaxPlasticStrain { get; internal set; }
     public string MaxStressPart { get; internal set; } = "";
     public string MaxStrainPart { get; internal set; } = "";
-    /// <summary>Tension (positive) and shear per bolt, N.</summary>
-    public IReadOnlyList<(double X, double Y, double Axial, double Shear)> Bolts { get; internal set; } = null!;
+    public IReadOnlyList<FemBolt> Bolts { get; internal set; } = null!;
+    /// <summary>Bolt forces at every load step up to the last one within the limit.</summary>
+    public IReadOnlyList<(double Load, IReadOnlyList<FemBolt> Bolts)> BoltSteps { get; internal set; } = null!;
+
+    /// <summary>Where the beam presses on the cap plate, and how hard (N). Only for runs without friction.</summary>
+    public IEnumerable<(Vec3 At, double Force)> Contact() => Model.Mesh.InSet("CONTACT")
+        .Select(e => (Model.Mesh.Nodes[e.Nodes[0]], CalculixDeck.GapStiffness * (Displacement[e.Nodes[0]].Z - Displacement[e.Nodes[1]].Z))).Where(c => c.Item2 > 0);
     /// <summary>Upward reaction under the column and Robot's column force at the same load, N.</summary>
     public double ColumnReaction { get; internal set; }
     public double RobotColumnForce { get; internal set; }
@@ -82,7 +95,23 @@ public sealed class CapPlateFemResult
         $"{MaxPlasticStrain:P2} in the {MaxStrainPart} at {LoadFactor:P0} of the load", MaxPlasticStrain, FemLimits.PlasticStrainLimit, "-", CaseName);
     public CheckResult LoadCheck => new("FEM: load carried", "EN 1993-1-5 Annex C.8", "Load carried within 5 % strain ≥ design load",
         StopReason == "" ? "The full load is carried" : StopReason, 1, LoadFactor, "-", CaseName);
-    public bool Passes => FullLoad && StrainCheck.Passes;
+    public NationalAnnex Annex { get; internal set; } = null!;
+    /// <summary>The worst bolt for tension, shear and both together. FEM forces already include prying.</summary>
+    public IReadOnlyList<(string Name, FemBolt Bolt, CheckResult Check)> BoltChecks
+    {
+        get
+        {
+            var r = new BoltResistance(Geometry.Bolt, Geometry.BoltGrade, Annex);
+            (string, FemBolt, CheckResult) Worst(string name, Func<FemBolt, CheckResult> check) =>
+                Bolts.Select(b => (name, b, check(b))).OrderByDescending(c => c.Item3.Utilization).First();
+            return new[]
+            {
+                Worst("tension", b => r.Tension(Math.Max(0, b.Axial))), Worst("shear", b => r.Shear(b.Shear)),
+                Worst("shear + tension", b => r.CombinedShearTension(b.Shear, Math.Max(0, b.Axial))),
+            };
+        }
+    }
+    public bool Passes => FullLoad && StrainCheck.Passes && BoltChecks.All(c => c.Check.Passes);
 }
 
 /// <summary>Meshes the cap plate connection, runs CalculiX and reads the result.</summary>
@@ -100,14 +129,14 @@ public static class CapPlateFem
     /// <summary>Distance along the column from the node to the bottom cut. The node is at mid-height of the beam.</summary>
     public static double ColumnCut(CapPlateMembers m, CapPlateGeometry g, CapPlateMesher.Options o) => m.Beam.H / 2 + g.Tp / 2 + o.ColumnLength!.Value;
 
-    public static CapPlateFemResult Run(CapPlateMembers mem, CapPlateGeometry g, CapPlateMesher.Options size, CapPlateFemLoads loads,
-        string ccxPath, string workDir, Action<double>? progress = null, CancellationToken cancel = default)
+    public static CapPlateFemResult Run(CapPlateMembers mem, CapPlateGeometry g, CapPlateMesher.Options size, CapPlateFemLoads loads, NationalAnnex na,
+        string ccxPath, string workDir, Action<double>? progress = null, CancellationToken cancel = default, double friction = 0)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var model = CapPlateMesher.Build(mem, g, size);
         var materials = new FemMaterials(g.PlateSteel, g.Tp, mem.BeamSteel, mem.Beam.Tf, mem.ColumnSteel, mem.Column.T);
         var runner = new CalculixRunner(ccxPath, Math.Max(1, Math.Min(8, Environment.ProcessorCount / 2)));
-        var output = runner.Run(CalculixDeck.Write(model, materials, loads.Case), workDir, onStep: load =>
+        var output = runner.Run(CalculixDeck.Write(model, materials, loads.Case, friction), workDir, onStep: load =>
         {
             progress?.Invoke(load);
             return !StrainOver(Path.Combine(workDir, "capplate.dat"), FemLimits.PlasticStrainLimit);   // no need to go on to collapse
@@ -117,7 +146,9 @@ public static class CapPlateFem
         FrdResults frd; DatResults dat;
         using (var r = File.OpenText(output.FrdPath)) frd = FrdResults.Parse(r);
         using (var r = File.OpenText(output.DatPath)) dat = DatResults.Parse(r);
-        return Read(model, g, loads, frd, dat, output, clock.Elapsed.TotalSeconds);
+        var result = Read(model, g, loads, frd, dat, output, clock.Elapsed.TotalSeconds);
+        result.Annex = na;
+        return result;
     }
 
     /// <summary>Looks at the strains while CalculiX is still writing.</summary>
@@ -161,13 +192,15 @@ public static class CapPlateFem
         var pe = Rows(tables, strain, "STEEL").GroupBy(r => (int)r[0]).ToDictionary(e => e.Key, e => Math.Max(0, e.Max(r => r[r.Length - 1])));
         var disp = frd.Displacements.First(d => Math.Abs(d.Key - time) < 1e-4).Value
             .Where(d => d.Key <= model.Mesh.NodeCount).ToDictionary(d => d.Key, d => new Vec3(d.Value[0], d.Value[1], d.Value[2]));
-        var shank = Rows(tables, stress, "SHANKS").GroupBy(r => parts[(int)r[0]]).ToDictionary(b => b.Key, b => b.ToList());
-        var bolts = model.Bolts.Select(b =>
+        // Bolt forces where they cross from the beam to the plate
+        var crossing = new HashSet<int>(model.Bolts.SelectMany(b => model.Mesh.InSet(b.Set))
+            .Where(e => e.Nodes.Any(n => Math.Abs(model.Mesh.Nodes[n].Z) < 1e-6)).Select(e => e.Id));
+        List<FemBolt> BoltsAt(Dictionary<(string, string), List<double[]>> t)
         {
-            var r = shank[b.Set];
-            double xz = r.Average(x => x[6]), yz = r.Average(x => x[7]);
-            return (b.X, b.Y, r.Average(x => x[4]) * g.Bolt.As, Math.Sqrt(xz * xz + yz * yz) * g.Bolt.As);
-        }).ToList();
+            var shank = Rows(t, stress, "SHANKS").Where(r => crossing.Contains((int)r[0])).ToLookup(r => parts[(int)r[0]]);
+            return model.Bolts.Select(b => new FemBolt(b.X, b.Y, shank[b.Set].Average(x => x[4]) * g.Bolt.As,
+                shank[b.Set].Average(x => x[6]) * g.Bolt.As, shank[b.Set].Average(x => x[7]) * g.Bolt.As)).ToList();
+        }
         var reaction = Rows(tables, "total force", "COLUMN").LastOrDefault();
         var (topStress, topStrain) = (s1.OrderByDescending(x => x.Value).First(), pe.OrderByDescending(x => x.Value).First());
 
@@ -175,9 +208,10 @@ public static class CapPlateFem
         {
             CaseName = loads.Case.Name, Geometry = g, Model = model, LoadFactor = Math.Min(1, time), Displacement = disp, Stress = s1, PlasticStrain = pe,
             StopReason = time > 0.999 ? "" : within.Count < steps.Count || output.Stopped
-                ? $"The strain passes 5 % above {time:P0} of the load" : $"The steel gives way above {time:P0} of the load",
+                ? $"The strain passes 5 % {(within.Count < steps.Count ? $"between {time:P0} and {steps[within.Count].Key:P0}" : $"above {time:P0}")} of the load" : $"The steel gives way above {time:P0} of the load",
             MaxDisplacement = disp.Values.Max(v => v.Length), MaxStress = topStress.Value, MaxPlasticStrain = topStrain.Value,
-            MaxStressPart = PartName(parts[topStress.Key]), MaxStrainPart = PartName(parts[topStrain.Key]), Bolts = bolts,
+            MaxStressPart = PartName(parts[topStress.Key]), MaxStrainPart = PartName(parts[topStrain.Key]), Bolts = BoltsAt(tables),
+            BoltSteps = within.Select(s => (s.Key, (IReadOnlyList<FemBolt>)BoltsAt(s.Value))).ToList(),
             ColumnReaction = reaction is null ? double.NaN : reaction[reaction.Length - 1], RobotColumnForce = loads.Column.Fz * time, Seconds = seconds,
         };
     }

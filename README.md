@@ -55,7 +55,8 @@ The last run is logged in `%LOCALAPPDATA%\SteelConnections\last-run.log`.
 It starts [CalculiX](https://www.dhondt.de) (GPL, a separate program) from `%LOCALAPPDATA%\SteelConnections\calculix\ccx.exe`.
 Install it with `tools/install-calculix.ps1`, or set `STEELCONNECTIONS_CCX` to another `ccx.exe`.
 
-- Solid elements, about 15 mm. Beam and plate touch through compression-only contact. Bolts are elastic and not tightened.
-- Welds, root radii and bolt slip are not modelled. Use the component checks for bolts and welds.
+- Solid elements, about 15 mm. Beam and plate touch through compression-only contact without friction. Bolts are elastic, not tightened, and sit in normal holes: they carry shear after the clearance is used up.
+- Welds and root radii are not modelled. Use the component checks for welds.
+- `FEM_LOAD` (`uplift`, `moment`), `FEM_FITTED=fitted` and `FEM_MU` (friction) give the comparison runs behind the prying force in the bolt checks.
 - The limit is 5 % plastic strain (EN 1993-1-5 Annex C.8). Close to failure the strain value is approximate.
 - `CapPlateFemRunTests` runs node 22 when CalculiX is installed. `FEM_SIZE` sets the element size and `FEM_CASE` (`bare`, `m24`, `heb260`) another connection.

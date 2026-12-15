@@ -119,6 +119,10 @@ public static class CapPlateReport
         yield return (new[] { "Largest displacement", f.MaxDisplacement.ToString("0.0") + " mm", "", "" }, true);
         foreach (var b in f.Bolts)
             yield return (new[] { $"Bolt at x = {b.X:0}, y = {b.Y:0} mm", $"tension {Math.Max(0, b.Axial) / 1e3:0.0} kN, shear {b.Shear / 1e3:0.0} kN", "", "" }, true);
+        foreach (var (name, b, c) in f.BoltChecks)
+            yield return (new[] { $"FEM bolt forces: {name} (bolt x = {b.X:0}, y = {b.Y:0})",
+                c.Unit == "N" ? $"{c.Ed / 1e3:0.0} kN, {c.Utilization:P0} used" : $"{c.Utilization:P0} used",
+                c.Unit == "N" ? $"{c.Rd / 1e3:0.0} kN" : "100 %", c.Passes ? "OK" : "FAILS" }, c.Passes);
         bool balanced = Math.Abs(f.EquilibriumError) < 0.02;
         yield return (new[] { "Column force, FEM against Robot", $"{f.ColumnReaction / 1e3:0.0} kN / {f.RobotColumnForce / 1e3:0.0} kN", "2 % difference", balanced ? "OK" : "FAILS" }, balanced);
     }
@@ -129,7 +133,8 @@ public static class CapPlateReport
         "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
         "Displacements are relative to the column end of the model, not to the building.",
         "Welds are not modelled. They are checked in section 6.",
-        "Bolts are elastic and not tightened, with the head and nut fixed to the plates. Real bolts first slip about 1 mm in their holes, so their real shear is lower than shown. Use the bolt checks in section 6.",
+        "Bolts are elastic and not tightened. They start in the middle of normal holes (EN 1090-2) and carry shear only after the hole clearance is used up.",
+        "There is no friction between beam and cap plate. FEM bolt tension already includes prying. The bolts are checked with EN 1993-1-8 Table 3.4.",
         "Close to failure the strain grows very fast with the load, so its value there is approximate. The load carried is the result to use.",
         "The root radius of the beam is left out, which makes the beam slightly weaker.",
     };

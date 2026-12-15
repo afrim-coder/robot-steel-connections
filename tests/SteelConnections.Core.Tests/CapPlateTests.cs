@@ -1,6 +1,7 @@
 using System.Linq;
 using SteelConnections.Core.Bolts;
 using SteelConnections.Core.Codes;
+using SteelConnections.Core.Components;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Materials;
 using SteelConnections.Core.Members;
@@ -47,6 +48,29 @@ public class CapPlateTests
             P: 190, G: 120, ColumnWeldThroat: 6);
         var beam = CapPlateChecks.Run(Node22, g, Combo2, NL).Single(c => c.Name.StartsWith("Beam bending"));
         Assert.Equal(148.28e6, beam.Rd, 0.05e6);
+    }
+
+    [Fact] public void Bolt_tension_includes_prying_hand_calc()
+    {
+        // Ft = 6.7e6 / (2 · 150) = 22.33 kN. Flange: m = (140 − 6.5)/2 − 0.8 · 18 = 52.35, n = min(30, 65.4) = 30 mm
+        // Q = 22.33 · 3 · 52.35² / (2 · 30 · (3 · 52.35 + 30)) = 16.36 kN, so the bolt gets 38.70 kN
+        // (FEM for 22.2 kN per bolt of pure uplift: 38.4 kN with fitted bolts, 37.3 kN with loose ones)
+        var g = new CapPlateGeometry(10, 210, 200, SteelGrade.S355, BoltSize.Get("M16"), BoltGrade.G8_8,
+            P: 150, G: 140, ColumnWeldThroat: 8, Stiffeners: new BearingStiffenerPair(90, 15, 25), StiffenerWeldThroat: 5);
+        var r = CapPlateChecks.Run(Node22, g, Combo2, NL).ToList();
+        Assert.Equal(38.70e3, r.Single(c => c.Name.StartsWith("Bolt tension")).Ed, 20.0);
+        Assert.Equal(550 / 60288.0 + 38.70e3 / (1.4 * 90432), r.Single(c => c.Name.StartsWith("Bolt shear + tension")).Ed, 0.001);
+        Assert.Equal(44.67e3, r.Single(c => c.Name.StartsWith("Beam flange in bending")).Ed, 20.0);   // T-stub: without Q
+    }
+
+    [Fact] public void Prying_hand_calc_before_and_after_the_hinge_at_the_web()
+    {
+        // ℓeff = 200, t = 10, fy = 355: Mpl = 1.775 kNm; m = 40, n = 30
+        // 40 kN: Q = 40 · 3 · 1600 / (60 · 150) = 21.33 kN, web moment 40 · 40 − 21.33 · 30 = 0.96 kNm < Mpl
+        Assert.Equal(21.333e3, TStub.Prying(40e3, 200, 10, 355, 40, 30, NL), 1.0);
+        // 80 kN: the elastic web moment would be 1.92 kNm > Mpl, so Q = (80 · 40 − 1775) / 30 = 47.5 kN
+        Assert.Equal(47.5e3, TStub.Prying(80e3, 200, 10, 355, 40, 30, NL), 1.0);
+        Assert.Equal(0, TStub.Prying(0, 200, 10, 355, 40, 30, NL));
     }
 
     [Fact] public void Node22_design_finds_passing_connection_with_stiffeners()
