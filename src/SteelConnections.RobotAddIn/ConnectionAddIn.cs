@@ -17,7 +17,8 @@ namespace SteelConnections.RobotAddIn;
 [ComVisible(true)]
 [Guid("4E7A3C21-9B5D-4F0E-A1C3-5D2B7E9F1A01")]
 [ProgId("SteelConnections.RobotAddIn")]
-[ClassInterface(ClassInterfaceType.None)]
+// Gives the class a default interface in the type library, as in Autodesk's sample add-in.
+[ClassInterface(ClassInterfaceType.AutoDispatch)]
 public sealed class ConnectionAddIn : IRobotAddIn
 {
     private const int CmdDesignConnection = 1;
