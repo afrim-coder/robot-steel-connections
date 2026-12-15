@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -22,6 +23,8 @@ public sealed class NodeForcesForm : Form
     private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1000, 600) };
     private readonly TabPage _checksPage = new("Connection");
     private readonly TabPage _forcesPage = new("Forces at node");
+    private readonly Button _export = new() { Text = "Export PDF report...", AutoSize = true };
+    private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(6, 0, 0, 0) };
     private NodeReport _report = NodeReport.Problem("");
 
     public NodeForcesForm(Func<NodeReport> read)
@@ -60,10 +63,11 @@ public sealed class NodeForcesForm : Form
         refresh.Click += (_, _) => Reload();
         var copy = new Button { Text = "Copy everything", AutoSize = true };
         copy.Click += (_, _) => Clipboard.SetText(_report.ToText());
+        _export.Click += (_, _) => ExportPdf();
         var close = new Button { Text = "Close", AutoSize = true };
         close.Click += (_, _) => Close();
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(5) };
-        buttons.Controls.AddRange(new Control[] { refresh, copy, close });
+        buttons.Controls.AddRange(new Control[] { refresh, _export, copy, close, _status });
 
         // Docking runs from the last control to the first, so the title ends up at the top.
         Controls.AddRange(new Control[] { _tabs, _design, _warnings, _title, buttons });
@@ -94,6 +98,8 @@ public sealed class NodeForcesForm : Form
         Set(_design, _report.DesignText());
         _design.ForeColor = _report.Design is { ConnectionPasses: false } ? Color.Firebrick : Color.DarkGreen;
         _drawing.ShowDesign(_report.Design);
+        _export.Enabled = _report.Design != null;
+        _status.Text = "";
 
         _checks.Rows.Clear();
         foreach (var (cells, passes) in _report.CheckRows())
@@ -102,6 +108,38 @@ public sealed class NodeForcesForm : Form
             if (!passes) _checks.Rows[i].DefaultCellStyle.ForeColor = Color.Firebrick;
         }
         _checks.ClearSelection();
+    }
+
+    private void ExportPdf()
+    {
+        string folder = "";
+        try { folder = Path.GetDirectoryName(_report.ModelFile) ?? ""; } catch (ArgumentException) { }
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "PDF file (*.pdf)|*.pdf", FileName = _report.PdfFileName(), RestoreDirectory = true,
+            InitialDirectory = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            UseWaitCursor = true;
+            _report.ExportPdf(dialog.FileName);
+            _status.ForeColor = Color.DarkGreen;
+            _status.Text = "Saved: " + dialog.FileName;
+            RunLog.Append("PDF saved: " + dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            _status.ForeColor = Color.Firebrick;
+            _status.Text = ex is IOException or UnauthorizedAccessException
+                ? "Not saved. Close the PDF if it is open, or choose another folder. " + ex.Message
+                : "Not saved: " + ex.Message;
+            RunLog.Append(ex.ToString());
+            return;
+        }
+        finally { UseWaitCursor = false; }
+        try { System.Diagnostics.Process.Start(dialog.FileName); }
+        catch (System.ComponentModel.Win32Exception) { /* no PDF viewer: the file is saved anyway */ }
     }
 
     protected override void OnLoad(EventArgs e)

@@ -101,7 +101,10 @@ public sealed class RobotModelReader
         var joint = BeamOverColumn.TryCreate(members, out string reason);
         if (joint != null) warnings.AddRange(joint.Warnings);
         var input = joint is null ? null : CapPlateInput.TryCreate(joint, out reason);
-        return new NodeReport(node, rows, warnings, joint, reason, input);
+        return new NodeReport(node, rows, warnings, joint, reason, input)
+        {
+            ProjectName = _robot.Project.Name, ModelFile = _robot.Project.FileName, RobotVersion = _robot.ProgramVersion,
+        };
     }
 
     private JointMember Member(int node, ConnectedBar b, IReadOnlyList<ForceSet> forces)

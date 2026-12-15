@@ -50,6 +50,13 @@ internal static class RunLog
     public static string FilePath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteelConnections", "last-run.log");
 
+    public static void Append(string text)
+    {
+        try { File.AppendAllText(FilePath, Environment.NewLine + $"{DateTime.Now:HH:mm:ss} {text}" + Environment.NewLine); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     public static void Write(string loadedFrom, string text)
     {
         try

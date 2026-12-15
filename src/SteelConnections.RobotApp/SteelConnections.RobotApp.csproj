@@ -27,6 +27,10 @@
   <ItemGroup>
     <Compile Include="..\SteelConnections.Core\**\*.cs" Exclude="..\SteelConnections.Core\bin\**;..\SteelConnections.Core\obj\**"
              Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\SteelConnections.Reporting\**\*.cs" Exclude="..\SteelConnections.Reporting\bin\**;..\SteelConnections.Reporting\obj\**"
+             Link="Reporting\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Locked: 6.2.4 is the last MIT release. 6.5.0 and later are AGPL-3.0. Keep in step with SteelConnections.Reporting. -->
+    <PackageReference Include="PDFsharp-MigraDoc" Version="[6.2.4]" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />

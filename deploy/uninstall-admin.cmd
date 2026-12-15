@@ -11,7 +11,7 @@ if not exist "%DST%\SteelConnections.RobotAddIn.dll" goto notfound
 
 "%REGASM%" "%DST%\SteelConnections.RobotAddIn.dll" /unregister /tlb
 if errorlevel 1 goto failed
-del /q "%DST%\SteelConnections.RobotAddIn.dll" "%DST%\SteelConnections.Core.dll" "%DST%\SteelConnections.RobotAddIn.tlb" "%DST%\allow-user-updates.txt" "%DST%\app\SteelConnections.RobotApp.dll" 2>nul
+del /q "%DST%\SteelConnections.RobotAddIn.dll" "%DST%\SteelConnections.Core.dll" "%DST%\SteelConnections.RobotAddIn.tlb" "%DST%\allow-user-updates.txt" "%DST%\app\*.dll" 2>nul
 if exist "%DST%\SteelConnections.RobotAddIn.dll" goto failed
 rem These only remove the folders if they are empty.
 rmdir "%DST%\app" 2>nul

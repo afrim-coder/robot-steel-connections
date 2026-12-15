@@ -26,7 +26,7 @@ if not exist "%DST%\app" mkdir "%DST%\app"
 if not exist "%DST%\app" goto failed
 copy /y "%SRC%SteelConnections.RobotAddIn.dll" "%DST%\" >nul
 if errorlevel 1 goto locked
-copy /y "%SRC%app\SteelConnections.RobotApp.dll" "%DST%\app\" >nul
+copy /y "%SRC%app\*.dll" "%DST%\app\" >nul
 if errorlevel 1 goto locked
 rem Left over from the first version, no longer used.
 if exist "%DST%\SteelConnections.Core.dll" del /q "%DST%\SteelConnections.Core.dll"

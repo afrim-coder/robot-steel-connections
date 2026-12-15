@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PDF calculation report. No Robot dependency, so it can be tested on its own. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SteelConnections.Core\SteelConnections.Core.csproj" />
+    <!-- Locked: 6.2.4 is the last MIT release. 6.5.0 and later are AGPL-3.0. Keep in step with SteelConnections.RobotApp. -->
+    <PackageReference Include="PDFsharp-MigraDoc" Version="[6.2.4]" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
+  </ItemGroup>
+</Project>

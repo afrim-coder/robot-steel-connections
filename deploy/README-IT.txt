@@ -3,8 +3,9 @@ Steel Connections add-in for Autodesk Robot Structural Analysis 2027
 
 What it is
   An in-house add-in, still in testing, that adds a steel connection design
-  command to Robot's Add-Ins menu. It is two .NET Framework 4.8 DLLs: a small one
-  that Robot loads, and app\SteelConnections.RobotApp.dll with the actual functions.
+  command to Robot's Add-Ins menu. It is a small .NET Framework 4.8 DLL that Robot
+  loads, and an app folder with the actual functions (SteelConnections.RobotApp.dll)
+  and the open source PDF library PDFsharp/MigraDoc 6.2.4 (MIT licence).
   It has no service, driver, scheduled task or network access. The DLLs are not signed.
 
 What the installer does

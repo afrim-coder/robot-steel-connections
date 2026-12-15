@@ -1,12 +1,15 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Reporting;
 
 namespace SteelConnections.RobotApp;
 
@@ -33,6 +36,30 @@ public sealed class NodeReport
         if (_input != null) Design = CapPlateDesigner.Verify(_input.Members, geometry, _input.Forces, NationalAnnex.Netherlands);
     }
     public void ResetDesign() => Design = Proposed;
+    private bool Edited => Design?.Geometry != Proposed?.Geometry;
+
+    /// <summary>Project data for the PDF, read together with the forces.</summary>
+    public string ProjectName { get; set; } = "";
+    public string ModelFile { get; set; } = "";
+    public string RobotVersion { get; set; } = "";
+
+    /// <summary>Writes the PDF report of the design on screen.</summary>
+    public void ExportPdf(string path)
+    {
+        if (Design is null || _input is null || Joint is null || Node is null) throw new InvalidOperationException("There is no connection design to export.");
+        var version = typeof(NodeReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+        int plus = version.IndexOf('+');   // version+git commit
+        if (plus >= 0) version = version.Substring(0, plus) + ", commit " + version.Substring(plus + 1, Math.Min(7, version.Length - plus - 1));
+        CapPlateReport.Save(path, Design, _input.Forces, new ReportInfo(ProjectName, ModelFile, Node.Value,
+            $"{Joint.BeamA.Bar}, {Joint.BeamB.Bar}", Joint.Column.Bar, DateTime.Now, RobotVersion, version, Environment.UserName, Edited, Warnings));
+    }
+
+    public string PdfFileName()
+    {
+        string name = $"{ProjectName} - node {Node} - cap plate.pdf";
+        foreach (char c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        return name;
+    }
     private readonly string _noJointReason;
 
     /// <summary>Shown with every design, so nobody takes it for a complete one.</summary>
@@ -62,9 +89,9 @@ public sealed class NodeReport
     {
         if (Design is null) return "";
         var c = Design.CriticalConnectionCheck;
-        return (Design.ConnectionPasses ? "CONNECTION PASSES" : Design == Proposed ? "CONNECTION FAILS: no passing design found, closest one shown" : "CONNECTION FAILS")
+        return (Design.ConnectionPasses ? "CONNECTION PASSES" : !Edited ? "CONNECTION FAILS: no passing design found, closest one shown" : "CONNECTION FAILS")
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
-            + System.Environment.NewLine + (Design == Proposed ? "Proposed: " : "Your version: ") + Design.Geometry.Describe()
+            + System.Environment.NewLine + (!Edited ? "Proposed: " : "Your version: ") + Design.Geometry.Describe()
             + (Design.Geometry.Stiffeners is null ? "" : $", stiffener welds a = {Design.Geometry.StiffenerWeldThroat:0}") + "."
             + System.Environment.NewLine + Design.Annex.Name + " annex. " + NotIncluded;
     }
@@ -84,8 +111,8 @@ public sealed class NodeReport
         if (Design is null) yield break;
         foreach (var c in Design.Outcome.Governing.OrderByDescending(c => c.Utilization).Concat(Design.Detailing).OrderBy(c => c.Passes))
         {
-            var (k, unit, fmt) = c.Unit switch { "N" => (1e3, "kN", "0.0"), "N·mm" => (1e6, "kNm", "0.0"), "-" => (1.0, "-", "0.00"), _ => (1.0, c.Unit, "0.#") };
-            yield return (new[] { c.Name, (c.Ed / k).ToString(fmt), (c.Rd / k).ToString(fmt), unit, c.Utilization.ToString("0.00"),
+            var (ed, rd, unit) = CheckFormat.Values(c);
+            yield return (new[] { c.Name, ed, rd, unit, c.Utilization.ToString("0.00"),
                 c.Passes ? "OK" : "FAILS", c.GoverningCombination ?? "", c.Clause, c.Formula + "  |  " + c.Substitution }, c.Passes);
         }
     }

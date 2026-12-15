@@ -34,6 +34,7 @@ public static class CapPlate3D
         var light = (toEye + up * 0.6 - right * 0.4).Unit();
         var faces = new List<(double Depth, List<Primitive> Items)>();
 
+        double bias = 0;   // moves a part forward in the drawing order
         void Face(V3 o, V3 u, V3 w, Tone tone)   // parallelogram, outward normal u × w
         {
             var n = u.Cross(w).Unit();
@@ -50,7 +51,7 @@ public static class CapPlate3D
                     if (i == nu - 1) items.Add(new Line(S(p1), S(p2), Stroke.Solid));
                     if (j == nw - 1) items.Add(new Line(S(p2), S(p3), Stroke.Solid));
                     if (i == 0) items.Add(new Line(S(p3), S(p0), Stroke.Solid));
-                    faces.Add((((p0 + p2) * 0.5).Dot(toEye), items));
+                    faces.Add((((p0 + p2) * 0.5).Dot(toEye) + bias, items));
                 }
         }
         Pt S(V3 p) => new(p.Dot(right), p.Dot(up));
@@ -86,8 +87,10 @@ public static class CapPlate3D
         if (g.Stiffeners is { } st)
         {
             var tone = T(CapPlatePart.Stiffeners, Tone.Stiffener);
+            bias = 15 * Math.Sign(toEye.Z);   // stands on the bottom flange: in front of it from above, behind it from below
             Box(-st.Ts / 2, st.Ts / 2, b.Tw / 2, b.Tw / 2 + st.Bs, b.Tf, b.H - b.Tf, tone);
             Box(-st.Ts / 2, st.Ts / 2, -b.Tw / 2 - st.Bs, -b.Tw / 2, b.Tf, b.H - b.Tf, tone);
+            bias = 0;
         }
         Box(-g.Lp / 2, g.Lp / 2, -g.Bp / 2, g.Bp / 2, -g.Tp, 0, T(CapPlatePart.Plate, Tone.Plate));
         Box(-c.H / 2 - leg, c.H / 2 + leg, -c.B / 2 - leg, c.B / 2 + leg, -g.Tp - leg, -g.Tp, T(CapPlatePart.ColumnWeld, Tone.Weld));

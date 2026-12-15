@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SteelConnections.Core\SteelConnections.Core.csproj" />
+    <ProjectReference Include="..\..\src\SteelConnections.Reporting\SteelConnections.Reporting.csproj" />
   </ItemGroup>
 </Project>
