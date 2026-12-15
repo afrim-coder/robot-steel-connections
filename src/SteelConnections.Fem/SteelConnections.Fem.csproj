@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Elastic-plastic shell FE model of connections, solved with CalculiX (ccx, GPL, run as a separate
+    executable; not linked). Builds the input deck, runs ccx, reads .frd/.dat results. No Robot dependency.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SteelConnections.Fem</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
+    <ProjectReference Include="..\SteelConnections.Core\SteelConnections.Core.csproj" />
+  </ItemGroup>
+</Project>
