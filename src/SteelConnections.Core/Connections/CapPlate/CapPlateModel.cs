@@ -50,6 +50,9 @@ public sealed record CapPlateMembers(
 /// <param name="MBeam">Largest beam moment at the node (either side), for the web interaction check.</param>
 /// <param name="VBeam">Largest beam shear Vz at the node (either side), for the moment-shear interaction.</param>
 /// <param name="NBeam">Beam axial force at the node (abs max of both sides), currently informational.</param>
+/// <param name="NOpposite">Axial force of a column on the OPPOSITE flange (column above when this cap plate is below, and
+/// vice versa), compression negative; 0 when there is none. The part of the force that passes straight through the web
+/// is checked as EN 1993-1-5 load type (b).</param>
 public sealed record CapPlateForces(
     string CaseName, double NColumn, double Vx, double Vy, double MAboutY, double MAboutX,
-    double MBeam, double VBeam = 0, double NBeam = 0);
+    double MBeam, double VBeam = 0, double NBeam = 0, double NOpposite = 0);

@@ -109,6 +109,13 @@ public static class CapPlateChecks
         // ---- Beam web under the column force
         double fWeb = Math.Max(0, -f.NColumn);
         double eta1 = Math.Abs(f.MBeam) / (fyBeamF * beam.WplY / na.GammaM0);
+        // Column on the opposite flange (stacked columns): the common compression passes through the web, type (b).
+        double through = Math.Min(fWeb, Math.Max(0, -f.NOpposite));
+        if (through > 0 && g.Stiffeners is null)
+        {
+            double ssB = Math.Min(g.Lp, col.H + 2 * g.Tp);
+            yield return WebTransverseForce.ResistanceThroughWeb(beam, fyBeamW, fyBeamF, ssB, through, na);
+        }
         if (g.Stiffeners is { } st)
         {
             // Only the part of each stiffener under the column footprint takes load by direct contact.

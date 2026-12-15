@@ -34,3 +34,17 @@ public class CapPlateBeamEndTests
         Assert.Equal(120, d.Geometry.BeamEndDistance);
     }
 }
+
+public class StackedColumnTests
+{
+    [Fact]
+    public void Web_type_b_hand_calc()
+    {
+        // HEA 200, ss = 130: kF = 3.5, Fcr = 0.9·3.5·210000·6.5³/170 = 1068.6 kN, m1 = 30.77, m2 = 5.78,
+        // ℓy = 130 + 20(1 + √36.55) = 270.9, λF = √(270.9·6.5·355/1 068 614) = 0.7646, χF = 0.654, FRd = 408.7 kN
+        var s = new SteelConnections.Core.Sections.ISection("HEA 200", 190, 200, 6.5, 10, 18);
+        var r = SteelConnections.Core.Members.WebTransverseForce.ResistanceThroughWeb(s, 355, 355, 130, 0,
+            SteelConnections.Core.Codes.NationalAnnex.Netherlands);
+        Assert.Equal(408_700, r.Rd, 1500.0);
+    }
+}

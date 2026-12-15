@@ -31,7 +31,8 @@ public sealed record FinPlateGeometry(
     double WeldThroat,
     double NotchTop, double NotchBottom, double NotchLength,
     bool Extended = false,
-    double PrimaryOutstand = 0) : IConnectionGeometry
+    double PrimaryOutstand = 0,
+    double SecondaryTopDrop = 0) : IConnectionGeometry  // secondary top below primary top (mm), 0 = level
 {
     // Extended fin plate (SCI P358 §5.4 type): plate welded to the primary web AND both primary flanges,
     // projecting past the flange tips so the secondary needs no notches. Then Gap is measured from the
@@ -84,11 +85,20 @@ public static class FinPlateChecks
                 "plate bottom ≤ h − tf − r of the secondary", g.PlateTopFromBeamTop + g.Hp, sec.H - sec.Tf - sec.R);
             yield break;
         }
+        // Secondary flanges must clear the primary flanges (notches), given the level difference
+        double needTop = Math.Max(0, pri.Tf + pri.R - g.SecondaryTopDrop);
+        if (needTop > 0)
+            yield return D("Detailing: top notch clears primary flange", "Fabrication",
+                "top notch ≥ tf1 + r1 − level drop", needTop, g.NotchTop);
+        double needBottom = Math.Max(0, g.SecondaryTopDrop + sec.H - (pri.H - pri.Tf - pri.R));
+        if (needBottom > 0)
+            yield return D("Detailing: bottom notch clears primary flange", "Fabrication",
+                "bottom notch ≥ drop + h2 − (h1 − tf1 − r1)", needBottom, g.NotchBottom);
         // Fit between the primary flanges (plate must clear root radii)
         double clearTop = pri.Tf + pri.R;
         yield return D("Detailing: plate clears primary top flange", "Fabrication",
-            "plate top ≥ tf + r of the primary (with the beams at the same top level)", clearTop, g.PlateTopFromBeamTop);
-        double plateBottom = g.PlateTopFromBeamTop + g.Hp;
+            "plate top (in primary coordinates) ≥ tf + r of the primary", clearTop, g.PlateTopFromBeamTop + g.SecondaryTopDrop);
+        double plateBottom = g.PlateTopFromBeamTop + g.Hp + g.SecondaryTopDrop;
         yield return D("Detailing: plate clears primary bottom flange", "Fabrication",
             "plate bottom ≤ h − tf − r of the primary", plateBottom, pri.H - pri.Tf - pri.R);
         // Bolts must be in the remaining web of the notched secondary

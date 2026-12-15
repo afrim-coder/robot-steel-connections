@@ -50,6 +50,32 @@ public static class WebTransverseForce
     }
 
     /// <summary>
+    /// Load type (b): force applied through one flange and transferred through the web directly to the other flange
+    /// (e.g. a column above and a column below the beam). EN 1993-1-5 §6.1(2)b, (6.6) kF = 3.5 + 2(hw/a)².
+    /// </summary>
+    public static CheckResult ResistanceThroughWeb(ISection s, double fyw, double fyf, double ss, double fEd,
+        NationalAnnex na, double? stiffenerSpacing = null)
+    {
+        double hw = s.Hw, tw = s.Tw, tf = s.Tf;
+        double kF = 3.5 + (stiffenerSpacing is double a ? 2 * Math.Pow(hw / a, 2) : 0);
+        double fcr = 0.9 * kF * 210000.0 * Math.Pow(tw, 3) / hw;
+        double m1 = fyf * s.B / (fyw * tw);
+        double LyFor(double m2) { double ly = ss + 2 * tf * (1 + Math.Sqrt(m1 + m2)); return stiffenerSpacing is double aa ? Math.Min(ly, aa) : ly; }
+        double m2 = 0.02 * Math.Pow(hw / tf, 2);
+        double ly = LyFor(m2);
+        double lambdaF = Math.Sqrt(ly * tw * fyw / fcr);
+        if (lambdaF <= 0.5) { m2 = 0; ly = LyFor(0); lambdaF = Math.Sqrt(ly * tw * fyw / fcr); }
+        double chiF = Math.Min(0.5 / lambdaF, 1.0);
+        double leff = chiF * ly;
+        double rd = fyw * leff * tw / na.GammaM1;
+        return new CheckResult(
+            $"Beam web, force through the web ({s.Name})", "EN 1993-1-5 §6.2, type (b)",
+            "FRd = fyw · Leff · tw / γM1,  kF = 3.5 + 2(hw/a)²",
+            $"kF = {kF:0.##}, Fcr = {fcr / 1e3:0} kN, m1 = {m1:0.##}, m2 = {m2:0.##}, ℓy = {ly:0.#} mm, λF = {lambdaF:0.###}, χF = {chiF:0.###}, Leff = {leff:0.#} mm",
+            Math.Abs(fEd), rd, "N");
+    }
+
+    /// <summary>
     /// Load type (c): force applied through one flange near an unstiffened beam END, resisted by shear in the web
     /// on one side only. EN 1993-1-5 §6.1(2)c, (6.6), §6.5(3) (6.11)–(6.13).
     /// </summary>
