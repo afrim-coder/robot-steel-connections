@@ -1,0 +1,62 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using RobotOM;
+
+namespace SteelConnections.RobotAddIn;
+
+/// <summary>
+/// Entry point Robot loads from the Add-ins menu. Register with:
+///   regasm /codebase SteelConnections.RobotAddIn.dll   (64-bit regasm, as admin)
+/// then Robot ▸ Add-ins ▸ Add-in Manager ▸ Add "SteelConnections.RobotAddIn".
+/// TODO(verify on Robot 2027): signatures against the installed Interop.RobotOM.
+/// </summary>
+[ComVisible(true)]
+[Guid("4E7A3C21-9B5D-4F0E-A1C3-5D2B7E9F1A01")]
+[ProgId("SteelConnections.RobotAddIn")]
+[ClassInterface(ClassInterfaceType.None)]
+public sealed class ConnectionAddIn : IRobotAddIn
+{
+    private const int CmdDesignConnection = 1;
+    private RobotApplication? _robot;
+
+    public bool Connect(RobotApplication robot_app, int add_in_id, bool first_time)
+    {
+        _robot = robot_app;
+        return true;
+    }
+
+    public bool Disconnect()
+    {
+        _robot = null;
+        return true;
+    }
+
+    public int InstallCommands(RobotCmdList cmd_list)
+    {
+        cmd_list.New(CmdDesignConnection, "Steel connection design (EN 1993-1-8)...");
+        return cmd_list.Count;
+    }
+
+    public void DoCommand(int cmd_id)
+    {
+        if (_robot is null) return;
+        try
+        {
+            switch (cmd_id)
+            {
+                case CmdDesignConnection:
+                    // Placeholder until step 2: show what the reader sees at the selected node.
+                    var reader = new RobotModelReader(_robot);
+                    MessageBox.Show(reader.DescribeSelectedNode(), "Steel connections");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.ToString(), "Steel connections: error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    public double GetExpectedVersion() => 40.0; // Robot 2027 = version 40
+}

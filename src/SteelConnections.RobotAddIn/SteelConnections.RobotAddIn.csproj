@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Robot Structural Analysis 2027 add-in. Robot loads add-ins as COM objects implementing
+    RobotOM.IRobotAddIn, so this targets .NET Framework 4.8 and is COM-visible.
+    Build on Windows with Robot installed; the interop DLL is referenced from Robot's Exe folder.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ComVisible>true</ComVisible>
+    <RobotExeDir Condition="'$(RobotExeDir)' == ''">C:\Program Files\Autodesk\Robot Structural Analysis Professional 2027\Exe</RobotExeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Interop.RobotOM">
+      <HintPath>$(RobotExeDir)\Interop.RobotOM.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SteelConnections.Core\SteelConnections.Core.csproj" />
+  </ItemGroup>
+</Project>

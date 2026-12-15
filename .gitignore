@@ -1,0 +1,6 @@
+bin/
+obj/
+.vs/
+*.user
+lib/robot/
+TestResults/
