@@ -62,5 +62,6 @@ public sealed class ConnectionAddIn : IRobotAddIn
         }
     }
 
-    public double GetExpectedVersion() => 40.0; // Robot 2027 = version 40
+    // Robot Object Model (API) version, not the program version: Robot 2027 is program 40, API 27.
+    public double GetExpectedVersion() => 27.0;
 }
