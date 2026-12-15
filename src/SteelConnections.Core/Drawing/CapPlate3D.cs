@@ -87,9 +87,14 @@ public static class CapPlate3D
         if (g.Stiffeners is { } st)
         {
             var tone = T(CapPlatePart.Stiffeners, Tone.Stiffener);
-            bias = 15 * Math.Sign(toEye.Z);   // stands on the bottom flange: in front of it from above, behind it from below
-            Box(-st.Ts / 2, st.Ts / 2, b.Tw / 2, b.Tw / 2 + st.Bs, b.Tf, b.H - b.Tf, tone);
-            Box(-st.Ts / 2, st.Ts / 2, -b.Tw / 2 - st.Bs, -b.Tw / 2, b.Tf, b.H - b.Tf, tone);
+            foreach (int side in new[] { -1, 1 })
+            {
+                // Stands on the bottom flange: in front of it from above, behind it from below.
+                // Only on the side facing the eye; the one behind the web must stay behind it.
+                bias = side * toEye.Y > 0 ? 15 * Math.Sign(toEye.Z) : 0;
+                double y0 = side * b.Tw / 2, y1 = side * (b.Tw / 2 + st.Bs);
+                Box(-st.Ts / 2, st.Ts / 2, Math.Min(y0, y1), Math.Max(y0, y1), b.Tf, b.H - b.Tf, tone);
+            }
             bias = 0;
         }
         Box(-g.Lp / 2, g.Lp / 2, -g.Bp / 2, g.Bp / 2, -g.Tp, 0, T(CapPlatePart.Plate, Tone.Plate));
