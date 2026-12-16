@@ -77,8 +77,6 @@ public static class PlatformTChecks
             if (ep.NotchTop > 0 && standoff < outstand)
                 yield return D("Detailing: notch length clears the primary flange", "Fabrication", "stand-off + notch length ≥ (b1 − tw1)/2 + 5", outstand, standoff - ep.Tp + ep.NotchLength);
         }
-        yield return D("Detailing: stem short enough (no lateral-torsional buckling check)", "SCI P358 (short fin plate)",
-            "e ≤ tw,T / 0.15", g.Eccentricity, g.StemThickness / 0.15);
         yield return D("Detailing: stem welds fit the stem", "Fabrication", "a ≤ 0.7 · tw,T", g.StemWeldThroat, 0.7 * g.StemThickness + 0.01);
     }
 
@@ -95,6 +93,17 @@ public static class PlatformTChecks
         double rho = v > 0.5 * vRd ? Math.Pow(2 * v / vRd - 1, 2) : 0;
         yield return new CheckResult("T stem, bending at the primary web", "EN 1993-1-1 §6.2.5, §6.2.8", "V · e ≤ (1 − ρ) · tw,T · hT² / 6 · fy / γM0",
             $"e = {e:0} mm" + (rho > 0 ? $", ρ = {rho:0.###}" : ""), v * e, (1 - rho) * t * l * l / 6 * fyT / na.GammaM0, "N·mm");
+        if (e > t / 0.15)
+        {
+            // Long stem: lateral-torsional buckling as a long fin plate (SCI P358), curve d
+            double eps = Math.Sqrt(235 / fyT);
+            double lam = 2.8 * Math.Sqrt(e * l / (1.5 * t * t)) / (86.8 * eps);
+            double phi = 0.5 * (1 + 0.76 * (lam - 0.2) + lam * lam);
+            double chi = lam <= 0.2 ? 1 : Math.Min(1, 1 / (phi + Math.Sqrt(phi * phi - lam * lam)));
+            yield return new CheckResult("T stem, lateral-torsional buckling (long stem)", "EN 1993-1-1 §6.3.2.2 (SCI P358 long fin plate, curve d)",
+                "V · e ≤ χLT · tw,T · hT² / 6 · fy / γM1, λ̄LT = 2.8·√(e·hT/(1.5·t²)) / (86.8·ε)",
+                $"λ̄LT = {lam:0.###}, χLT = {chi:0.###}", v * e, chi * t * l * l / 6 * fyT / na.GammaM1, "N·mm");
+        }
         // Stem welds: two lines of length hT, shear V and moment V·e (elastic weld group)
         double lw = l - 2 * g.StemWeldThroat;
         double fv = v / (2 * lw), fm = v * e / (2 * lw * lw / 6);
@@ -111,8 +120,11 @@ public static class PlatformTChecks
         }
         yield return new CheckResult("Primary web, local shear at the stem", "EN 1993-1-1 §6.2.6 (SCI P358)", "VRd = hT · tw1 · fy / (√3 · γM0)",
             $"{l:0} · {pri.Tw:0.#}", v, l * pri.Tw * fyP / (Math.Sqrt(3) * na.GammaM0), "N");
-        yield return new CheckResult("Primary web, punching (stem thickness)", "SCI P358 (fin plate)", "tw,T ≤ tw1 · fu,1 / (fy,T · γM2)",
-            "the web must not tear before the stem yields", t, pri.Tw * fuP / (fyT * na.GammaM2), "mm");
+        // Primary web around the stem welds: the largest weld force per mm (both lines) must not shear the web out,
+        // two shear planes in the web, one each side of the stem
+        double fWeb = 2 * Math.Sqrt(fv * fv + fm * fm);
+        yield return new CheckResult("Primary web, punching at the stem welds", "EN 1993-1-1 §6.2.6 (local)",
+            "2 · fw,max ≤ 2 · tw1 · fu,1 / (√3 · γM2)", $"fw,max = {fWeb / 2:0} N/mm per weld line", fWeb, 2 * pri.Tw * fuP / (Math.Sqrt(3) * na.GammaM2), "N/mm");
         yield return new CheckResult("Torsion into the primary from V·e (member check, informative)", "—",
             "T = V · (e + tw1/2) must be carried by the primary", $"T = {v * (e + pri.Tw / 2) / 1e6:0.00} kNm", v * (e + pri.Tw / 2), double.PositiveInfinity, "N·mm");
     }
@@ -135,40 +147,51 @@ public static class PlatformTDesigner
 
     static double Up5(double x) => Math.Ceiling(x / 5.0) * 5.0;
 
-    /// <summary>Lightest passing Platform T. The stand-off is chosen so the secondary end clears the primary flange tips
-    /// (no notch); the end plate is sized with the header plate designer against a T flange.</summary>
+    /// <summary>Lightest passing Platform T: the stand-off clears the primary flange tips (no notch); the end plate is
+    /// partial depth with at least 2 rows inside the clear web depth of both beams. Bolts 8.8 M16–M24.</summary>
     public static PlatformTDesign Design(PlatformTMembers mem, IReadOnlyList<HeaderPlateForces> combos, NationalAnnex na,
         double secondaryTopDrop = 0, SteelGrade? tSteel = null)
     {
         tSteel ??= SteelGrade.S355;
         var pri = mem.Primary; var sec = mem.Secondary;
+        double top = Math.Max(sec.Tf + sec.R, pri.Tf + pri.R - secondaryTopDrop) + 5;
+        double bottom = Math.Min(sec.H - sec.Tf - sec.R, pri.H - pri.Tf - pri.R - secondaryTopDrop) - 5;
+        double outstand = (pri.B - pri.Tw) / 2 + 5;
+        string[] bolts = { "M16", "M20", "M24" };
         PlatformTDesign? best = null, fallback = null; double bestScore = double.MaxValue, fallbackU = double.MaxValue;
-        foreach (var tf in new double[] { 10, 12, 15 })
-        foreach (var tw in new double[] { 10, 12, 15 })
-        foreach (var a in new double[] { 5, 6, 8 })
+        foreach (var name in bolts)
         {
-            if (a > 0.7 * tw) continue;
-            // a dummy deep "primary" so the end plate designer is not limited by primary flanges; real limits are in Detailing
-            var probe = new PlatformTMembers(pri, mem.PrimarySteel, sec, mem.SecondarySteel);
-            double outstand = (pri.B - pri.Tw) / 2 + 5;
-            var pseudo = new HeaderPlateMembers(new ISection("T flange", Math.Min(pri.H - 2 * (pri.Tf + pri.R), sec.H) + 2 * secondaryTopDrop + 0.0, 1000, tf, 0, 0),
-                tSteel, sec, mem.SecondarySteel);
-            HeaderPlateDesign hd;
-            try { hd = HeaderPlateDesigner.Design(pseudo, combos, na, 0, tSteel); } catch { continue; }
-            var ep0 = hd.Geometry;
-            double stem = Math.Max(Up5(outstand - tf - ep0.Tp), 30);
-            // T must sit between the primary flanges: move the plate down if needed
-            double top = Math.Max(ep0.PlateTopFromBeamTop, pri.Tf + pri.R - secondaryTopDrop + 5);
-            var ep = ep0 with { PlateTopFromBeamTop = top, SecondaryTopDrop = secondaryTopDrop, NotchTop = 0, NotchBottom = 0, NotchLength = 0,
-                                NotchStiffenerOutstand = 0, NotchStiffenerThickness = 0, WebDoublerThickness = 0 };
-            var g = new PlatformTGeometry(ep, tf, tw, stem, a, tSteel);
-            var d = Verify(probe, g, combos, na);
-            double u = Math.Max(d.Outcome.Governing.Where(x => !IsMemberCheck(x)).Select(x => x.Utilization).DefaultIfEmpty(0).Max(),
-                                d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
-            if (u < fallbackU) { fallbackU = u; fallback = d; }
-            if (!(d.Detailing.All(x => x.Passes) && d.Outcome.Governing.Where(x => !IsMemberCheck(x)).All(x => x.Passes))) continue;
-            double score = ep.Hp * ep.Bp * (ep.Tp + tf) + ep.Hp * stem * tw + a * 2_000;
-            if (score < bestScore) { bestScore = score; best = d; }
+            var b = Bolts.BoltSize.Get(name);
+            double e1 = Up5(1.25 * b.D0), p1 = Math.Max(Up5(2.4 * b.D0), 50), e2 = Up5(1.5 * b.D0);
+            foreach (var tp in new double[] { 8, 10, 12 }.Where(x => x <= 0.5 * b.D))
+            foreach (var aw in new double[] { 4, 5, 6 })
+            for (int rows = 2; (rows - 1) * p1 + 2 * e1 <= bottom - top; rows++)
+            {
+                double e1r = Math.Max(e1, Up5((0.6 * sec.H - (rows - 1) * p1) / 2));
+                if ((rows - 1) * p1 + 2 * e1r > bottom - top) e1r = Math.Floor(((bottom - top) - (rows - 1) * p1) / 2);
+                if (e1r < 1.2 * b.D0) continue;
+                double p3 = Math.Max(Up5(2.4 * b.D0), Up5(sec.Tw + 2 * aw * Math.Sqrt(2) + b.Dm));
+                double bp = p3 + 2 * e2;
+                var ep = new HeaderPlateGeometry(tp, tSteel, b, Bolts.BoltGrade.G8_8, rows, p1, p3, top, e1r, bp, aw, 0, 0, 0, secondaryTopDrop);
+                bool found = false;
+                foreach (var tf in new double[] { 10, 12, 15 })
+                foreach (var tw in new double[] { 10, 12, 15, 20 })
+                foreach (var a in new double[] { 5, 6, 8, 10, 12 })
+                {
+                    if (a > 0.7 * tw) continue;
+                    double stem = Math.Max(Up5(outstand - tf - tp), 30);
+                    var g = new PlatformTGeometry(ep, tf, tw, stem, a, tSteel);
+                    var d = Verify(mem, g, combos, na);
+                    double u = Math.Max(d.Outcome.Governing.Where(x => !IsMemberCheck(x)).Select(x => x.Utilization).DefaultIfEmpty(0).Max(),
+                                        d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
+                    if (u < fallbackU) { fallbackU = u; fallback = d; }
+                    if (!(d.Detailing.All(x => x.Passes) && d.Outcome.Governing.Where(x => !IsMemberCheck(x)).All(x => x.Passes))) continue;
+                    double score = ep.Hp * ep.Bp * (tp + tf) + ep.Hp * stem * tw + a * a * 300 + rows * 2 * 8_000 + Array.IndexOf(bolts, name) * 10_000;
+                    if (score < bestScore) { bestScore = score; best = d; }
+                    found = true;
+                }
+                if (found) break;
+            }
         }
         return best ?? fallback ?? throw new InvalidOperationException("No Platform T fits these members.");
     }
