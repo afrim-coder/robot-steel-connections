@@ -135,7 +135,8 @@ public static class PlatformTChecks
         if (!g.StemWeldedToFlanges)   // a stem welded to the flanges may taper down to a shorter plate beyond the flange tips
             yield return D("Detailing: stem not taller than the T flange", "Fabrication", "stem height ≤ T flange height", g.StemH, g.TH);
         double tTop = top + g.TTopFromPlateTop;                               // T flange top in primary coordinates
-        bool flangeOutside = Math.Min(top, tTop) < pri.Tf + pri.R || Math.Max(top + g.Height, tTop + g.TH) > pri.H - pri.Tf - pri.R;
+        bool InFlangeZone(double t, double h) => t < pri.Tf + pri.R || t + h > pri.H - pri.Tf - pri.R;
+        bool tInZone = InFlangeZone(tTop, g.TH), epInZone = InFlangeZone(top, g.Height);
         // T flange is a separate plate: it must hold the bolts with its own end and edge distances
         double d0 = ep.Bolt.D0;
         yield return D("Detailing: T flange end distance (top bolt row)", "EN 1993-1-8 Table 3.3", "e1,T ≥ 1.2 · d0", 1.2 * d0, g.TE1Top);
@@ -165,9 +166,12 @@ public static class PlatformTChecks
             foreach (var c in FlangeWeldFit("T flange", "main beam", "bottom", g.TFlangeStepBottom(pri), g.TFlangeWeldThroat, pri.Tf)) yield return c;
             yield return D("Detailing: T flange to main beam flange welds fit", "Fabrication", "a ≤ 0.7 · min(tf1, tT)", g.TFlangeWeldThroat, 0.7 * Math.Min(pri.Tf, g.TFlange) + 0.01);
         }
-        else if (flangeOutside)
+        else if (tInZone)
             yield return D("Detailing: T flange beyond the primary flange tips", "Fabrication", "stem length ≥ (b1 − tw1)/2 + 5 (T flange taller than the clear web)",
                 (pri.B - pri.Tw) / 2 + 5, g.StemLength);
+        else if (epInZone)
+            yield return D("Detailing: end plate beyond the primary flange tips", "Fabrication", "stem length + tT ≥ (b1 − tw1)/2 + 5 (end plate taller than the clear web)",
+                (pri.B - pri.Tw) / 2 + 5, g.StemLength + g.TFlange);
         double needTop = Math.Max(0, pri.Tf + pri.R - ep.SecondaryTopDrop);
         double standoff = g.StemLength + g.TFlange + ep.Tp;      // primary web face to the secondary end
         double outstand = (pri.B - pri.Tw) / 2 + 5;
