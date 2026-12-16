@@ -56,12 +56,12 @@ internal sealed class Scene3D
 
     private Pt S(V3 p) => new(p.Dot(_right), p.Dot(_up));
 
-    private void Face(V3 o, V3 u, V3 w, Tone tone)   // parallelogram, outward normal u × w
+    private void Face(V3 o, V3 u, V3 w, Tone tone, int outward = 1)   // parallelogram, outward normal u × w, or the other way
     {
         (o, u, w) = (Placed(o), Turned(u), Turned(w));
         var n = u.Cross(w);
         if (n.Dot(n) < 1e-9) return;   // a part without size, such as a notch of 0 mm, has no faces
-        n = n.Unit();
+        n = n.Unit() * outward;
         if (n.Dot(_toEye) <= 1e-6) return;
         double shade = 0.55 + 0.45 * Math.Max(0, n.Dot(_light));
         int nu = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(u.Dot(u)) / 20)), nw = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(w.Dot(w)) / 20));
@@ -87,6 +87,55 @@ internal sealed class Scene3D
         Face(a, x, z, tone); Face(a, z, y, tone); Face(a, y, x, tone);
         Face(e, x * -1, y * -1, tone);
         Face(e, y * -1, z * -1, tone); Face(e, z * -1, x * -1, tone);
+    }
+    /// <summary>Plate with a convex outline in x and z (X and Y of the points), upright along y.</summary>
+    public void SlabY(IReadOnlyList<Pt> outline, double y0, double y1, Tone tone)
+    {
+        double area = 0;
+        for (int i = 0; i < outline.Count; i++) { var (p, q) = (outline[i], outline[(i + 1) % outline.Count]); area += p.X * q.Y - q.X * p.Y; }
+        var pts = area > 0 ? outline.ToList() : outline.Reverse().ToList();   // counterclockwise, x to the right and z up
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var (p, q) = (pts[i], pts[(i + 1) % pts.Count]);
+            Face(new V3(p.X, y0, p.Y), new V3(0, y1 - y0, 0), new V3(q.X - p.X, 0, q.Y - p.Y), tone, outward: -1);
+        }
+        const double tile = 20;
+        double x0 = pts.Min(p => p.X), z0 = pts.Min(p => p.Y), x1 = pts.Max(p => p.X), z1 = pts.Max(p => p.Y);
+        foreach (var (y, side) in new[] { (y0, -1), (y1, 1) })
+        {
+            var n = Turned(new V3(0, side, 0));
+            if (n.Dot(_toEye) <= 1e-6) continue;
+            double shade = 0.55 + 0.45 * Math.Max(0, n.Dot(_light));
+            V3 At(Pt p) => Placed(new V3(p.X, y, p.Y));
+            for (double x = x0; x < x1 - 1e-6; x += tile)
+                for (double z = z0; z < z1 - 1e-6; z += tile)
+                {
+                    var cell = Clip(Clip(Clip(Clip(pts, 1, 0, x), -1, 0, -x - tile), 0, 1, z), 0, -1, -z - tile);
+                    if (cell.Count < 3) continue;
+                    var items = new List<Primitive> { new Polygon(cell.Select(p => S(At(p))).ToList(), tone, Stroke.None, shade) };
+                    for (int i = 0; i < cell.Count; i++)   // only what lies on the outline gets a line
+                    {
+                        var (p, q) = (cell[i], cell[(i + 1) % cell.Count]);
+                        if (Enumerable.Range(0, pts.Count).Any(k => On(p, pts[k], pts[(k + 1) % pts.Count]) && On(q, pts[k], pts[(k + 1) % pts.Count]))) items.Add(new Line(S(At(p)), S(At(q)), Stroke.Solid));
+                    }
+                    var middle = At(new Pt(cell.Average(p => p.X), cell.Average(p => p.Y)));
+                    _faces.Add((middle.Dot(_toEye) + Bias, Part, items));
+                }
+        }
+        static bool On(Pt p, Pt a, Pt b) => Math.Abs((b.X - a.X) * (p.Y - a.Y) - (b.Y - a.Y) * (p.X - a.X)) < 1e-6 * (1 + Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y));
+    }
+    /// <summary>What lies where a·x + b·y ≥ c.</summary>
+    private static List<Pt> Clip(List<Pt> pts, double a, double b, double c)
+    {
+        var list = new List<Pt>();
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var (p, q) = (pts[i], pts[(i + 1) % pts.Count]);
+            double dp = a * p.X + b * p.Y - c, dq = a * q.X + b * q.Y - c;
+            if (dp >= 0) list.Add(p);
+            if ((dp > 1e-9 && dq < -1e-9) || (dp < -1e-9 && dq > 1e-9)) { double k = dp / (dp - dq); list.Add(new Pt(p.X + k * (q.X - p.X), p.Y + k * (q.Y - p.Y))); }
+        }
+        return list;
     }
     /// <summary>Round or hexagonal part standing upright.</summary>
     public void Prism(double cx, double cy, double r, int sides, double z0, double z1, Tone tone)

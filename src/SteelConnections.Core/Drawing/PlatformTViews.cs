@@ -45,22 +45,54 @@ public static class PlatformTViews
     private static bool Strengthened(HeaderPlateGeometry g) => g.HasNotchStiffeners || g.WebDoublerThickness > 0;
     private static double Far(HeaderPlateGeometry g) => Math.Max(g.Tp + g.NotchLength + (Strengthened(g) ? g.NotchStiffenerExtension : 0), 100) + 60;
 
+    /// <summary>The stem from the side: at the web between the flanges, past the flange tips not higher than the T flange.</summary>
+    private static Pt[] Stem(PlatformTResult d)
+    {
+        var (t, g, p) = (d.Sizes.Geometry, d.Sizes.Geometry.EndPlate, d.Design.Members.Primary);
+        double back = -t.TFlange, web = back - t.StemLength, top = -g.PlateTopFromBeamTop, low = top - g.Hp;
+        if (!t.StemWeldedToFlanges)
+        {
+            double off = (g.Hp - t.StemH) / 2;
+            return new Pt[] { new(web, low + off), new(back, low + off), new(back, top - off), new(web, top - off) };
+        }
+        double upper = g.SecondaryTopDrop - p.Tf, under = g.SecondaryTopDrop - p.H + p.Tf, tip = web + Math.Min(t.StemLength, (p.B - p.Tw) / 2), cut = Math.Min(t.StemCope, tip - web);
+        var all = new List<Pt> { new(web, under + cut), new(web + cut, under) };
+        if (tip > web + cut) all.Add(new(tip, under));
+        if (tip < back) all.Add(new(back, Math.Max(under, low)));
+        if (tip < back) all.Add(new(back, Math.Min(upper, top)));
+        if (tip > web + cut) all.Add(new(tip, upper));
+        all.Add(new(web + cut, upper)); all.Add(new(web, upper - cut));
+        return all.ToArray();
+    }
+    /// <summary>The welds between the stem and the beam that runs on, from the side.</summary>
+    private static IEnumerable<(double X0, double X1, double Z0, double Z1)> StemWelds(PlatformTResult d)
+    {
+        var (t, g, p) = (d.Sizes.Geometry, d.Sizes.Geometry.EndPlate, d.Design.Members.Primary);
+        double web = -t.TFlange - t.StemLength, a = t.StemWeldThroat, leg = a * Math.Sqrt(2), top = -g.PlateTopFromBeamTop - (g.Hp - t.StemH) / 2;
+        if (!t.StemWeldedToFlanges) { yield return (web, web + leg, top - t.StemH + a, top - a); yield break; }
+        double upper = g.SecondaryTopDrop - p.Tf, under = g.SecondaryTopDrop - p.H + p.Tf, cut = t.StemCope, tip = web + Math.Min(t.StemLength, (p.B - p.Tw) / 2);
+        yield return (web, web + leg, under + cut, upper - cut);
+        if (tip - a <= web + cut + a) yield break;
+        yield return (web + cut + a, tip - a, upper - leg, upper);
+        yield return (web + cut + a, tip - a, under, under + leg);
+    }
+
     private static View Elevation(PlatformTResult d)
     {
         var (t, g, p, s, bad) = (d.Sizes.Geometry, d.Sizes.Geometry.EndPlate, d.Design.Members.Primary, d.Design.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
         double tx = v.Text, back = -t.TFlange, web = back - t.StemLength, mid = web - p.Tw / 2, lift = g.SecondaryTopDrop, top = -g.PlateTopFromBeamTop, low = top - g.Hp, far = Far(g);
-        double leg = t.StemWeldThroat * Math.Sqrt(2), left = mid - p.B / 2, bottom = Math.Min(lift - p.H, -s.H);
+        double left = mid - p.B / 2, bottom = Math.Min(lift - p.H, -s.H);
         var ink = Ink(bad, Part.Primary);
         v.Rect(left, lift - p.Tf, mid + p.B / 2, lift, Tone.Column, ink);
         v.Rect(left, lift - p.H, mid + p.B / 2, lift - p.H + p.Tf, Tone.Column, ink);
         v.Rect(web - p.Tw, lift - p.H + p.Tf, web, lift - p.Tf, Tone.Column, ink);
 
         v.Part = Tee;
-        v.Rect(web, low, back, top, Fill(bad, Part.Tee, Tone.Stiffener), Ink(bad, Part.Tee));
+        v.Poly(Fill(bad, Part.Tee, Tone.Stiffener), Ink(bad, Part.Tee), Stem(d));
         v.Rect(back, low, 0, top, Fill(bad, Part.Tee, Tone.Stiffener), Ink(bad, Part.Tee));
         v.Part = TeeWeld;
-        v.Rect(web, low + t.StemWeldThroat, web + leg, top - t.StemWeldThroat, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
+        foreach (var w in StemWelds(d)) v.Rect(w.X0, w.Z0, w.X1, w.Z1, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
         v.Part = null;
         HeaderPlateViews.EndingBeamOn(v, EndPlate(d), far, bad.HasFlag(Part.Beam));
 
@@ -68,7 +100,7 @@ public static class PlatformTViews
         v.Part = Tee;
         v.DimH(web, back, bottom - 2 * tx, bottom, $"{t.StemLength:0.#}");
         v.DimV(low, top, left - 1.5 * tx, left, $"{g.Hp:0.#}");
-        v.DimV(top, 0, left - 1.5 * tx, left, $"{g.PlateTopFromBeamTop:0.#}");
+        if (g.PlateTopFromBeamTop > 0) v.DimV(top, 0, left - 1.5 * tx, left, $"{g.PlateTopFromBeamTop:0.#}");
         v.Part = g.NotchTop > 0 ? "cut:top" : "cut:bottom";
         if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(g.Tp, notch, bottom - 2 * tx, bottom, $"{g.NotchLength:0.#}");
         v.Part = g.HasNotchStiffeners ? "stiffener:notch" : "plate:doubler";
@@ -89,8 +121,9 @@ public static class PlatformTViews
         if (g.WebDoublerThickness > 0) Note("plate:doubler", notch + g.NotchStiffenerExtension - 20, upper - 35, $"web doubler t = {g.WebDoublerThickness:0.#}", false);
         Note("bolts:header", g.Tp + 0.3 * g.Bolt.D, top - g.E1, $"{2 * g.Rows} × {g.Bolt} {g.BoltGrade}", false);
         Note("plate:header", g.Tp / 2, low + 12, $"plate t = {g.Tp:0.#}, {g.PlateSteel}", false);
-        Note(Tee, back / 2, low + 5, d.Sizes.CutFrom is { } cut ? $"T from {cut.Name}, {t.TSteel}" : $"T {t.TFlange:0.#} / {t.StemThickness:0.#}, {t.TSteel}", bad.HasFlag(Part.Tee));
-        Note(TeeWeld, web + leg / 2, low + 12, $"a = {t.StemWeldThroat:0.#} both sides", bad.HasFlag(Part.Weld));
+        Note(Tee, back / 2, low + 5, d.Sizes.CutFrom is { } cut ? $"T from {cut.Name}, {t.TSteel}" : $"T {t.TFlange:0.#} / {t.StemThickness:0.#}, stem {t.StemH:0.#} high", bad.HasFlag(Part.Tee));
+        var weld = StemWelds(d).First();
+        Note(TeeWeld, (weld.X0 + weld.X1) / 2, weld.Z0 + 10, $"a = {t.StemWeldThroat:0.#} both sides", bad.HasFlag(Part.Weld));
         ny = Math.Min(ny, lift - p.H + p.Tf / 2);
         Note(null, mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, bad.HasFlag(Part.Primary));
         return v.Build("Side view of the beam that ends here");
@@ -137,12 +170,12 @@ public static class PlatformTViews
         return v.Build("Section from above, at the bolts");
     }
 
-    /// <summary>The beam that runs on is cut in front of the T, or it would hide it.</summary>
+    /// <summary>The beam that runs on goes on at both sides of the T.</summary>
     public static View Create3D(PlatformTResult d, double yaw = 35, double pitch = 18)
     {
         var (t, g, p, s, bad) = (d.Sizes.Geometry, d.Sizes.Geometry.EndPlate, d.Design.Members.Primary, d.Design.Members.Secondary, Failing(d));
         var scene = new Scene3D(yaw, pitch);
-        double back = -t.TFlange, web = back - t.StemLength, mid = web - p.Tw / 2, lift = g.SecondaryTopDrop, width = Width(d), front = -Math.Max(width, g.Bp) / 2 - 8, rear = s.B / 2 + 60;
+        double back = -t.TFlange, web = back - t.StemLength, mid = web - p.Tw / 2, lift = g.SecondaryTopDrop, width = Width(d), rear = Math.Max(s.B, Math.Max(width, g.Bp)) / 2 + 60, front = -rear;
         double top = -g.PlateTopFromBeamTop, low = top - g.Hp, stem = t.StemThickness / 2, leg = t.StemWeldThroat * Math.Sqrt(2);
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, rear, lift - p.Tf, lift, Tone.Column);
         scene.Box(mid - p.B / 2, mid + p.B / 2, front, rear, lift - p.H, lift - p.H + p.Tf, Tone.Column);
@@ -150,17 +183,17 @@ public static class PlatformTViews
 
         var fill = Fill(bad, Part.Tee, Tone.Stiffener);
         scene.Part = Tee;
-        scene.Box(web, back, -stem, stem, low, top, fill);
+        scene.SlabY(Stem(d), -stem, stem, fill);
         scene.Box(back, 0, -width / 2, width / 2, low, top, fill);
         scene.Part = TeeWeld;
         foreach (int k in new[] { -1, 1 })
         {
             scene.Bias = k * scene.EyeY > 0 ? 5 : -5;
-            scene.Box(web, web + leg, Math.Min(k * stem, k * (stem + leg)), Math.Max(k * stem, k * (stem + leg)), low + t.StemWeldThroat, top - t.StemWeldThroat, Fill(bad, Part.Weld, Tone.Weld));
+            foreach (var w in StemWelds(d)) scene.Box(w.X0, w.X1, Math.Min(k * stem, k * (stem + leg)), Math.Max(k * stem, k * (stem + leg)), w.Z0, w.Z1, Fill(bad, Part.Weld, Tone.Weld));
         }
         (scene.Bias, scene.Part) = (0, null);
         HeaderPlateViews.EndingBeam(scene, EndPlate(d));
-        return scene.Build("3D view, front beam cut away (drag to turn)");
+        return scene.Build("3D view (drag to turn)");
     }
 
     private static Stroke Ink(Part bad, Part part) => bad.HasFlag(part) ? Stroke.Fail : Stroke.Solid;

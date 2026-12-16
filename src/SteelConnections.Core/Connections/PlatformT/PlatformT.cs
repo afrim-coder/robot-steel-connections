@@ -25,13 +25,29 @@ namespace SteelConnections.Core.Connections.PlatformT;
 public sealed record PlatformTGeometry(
     HeaderPlateGeometry EndPlate, double TFlange, double StemThickness, double StemLength, double StemWeldThroat,
     SteelGrade TSteel,
-    double FlangeToStemWeldThroat = 0) : IConnectionGeometry   // > 0: T welded from two plates (0 = rolled or cut T section)
+    double FlangeToStemWeldThroat = 0,   // > 0: T welded from two plates (0 = rolled or cut T section)
+    double? StemHeight = null,
+    bool StemWeldedToFlanges = false,      // stem fills the clear depth (corners coped) and is welded to both primary flanges
+    double StemCope = 0) : IConnectionGeometry   // corner cut of the stem at the primary web/flange root, both legs   // stem height at the primary web, centred on the plate (copes clear the flanges); null = plate height
 {
+    /// <summary>End plate and T flange height. May be the full beam depth (plate welded to the flanges too).</summary>
     public double Height => EndPlate.Hp;
+    public double StemH => StemHeight ?? EndPlate.Hp;
+    /// <summary>Stem top below the plate top for a free stem (centred on the plate). A stem welded to the flanges sits at tf1
+    /// in main-beam coordinates instead: use <see cref="StemTopInPrimary"/>.</summary>
+    public double StemTopFromPlateTop => (Height - StemH) / 2;
+    /// <summary>Stem top measured from the top of the main beam.</summary>
+    public double StemTopInPrimary(ISection primary) =>
+        StemWeldedToFlanges ? primary.Tf : EndPlate.PlateTopFromBeamTop + EndPlate.SecondaryTopDrop + StemTopFromPlateTop;
+    /// <summary>Length of stem in contact with the main-beam web (between the copes when welded to the flanges).</summary>
+    public double StemWebLength => StemWeldedToFlanges ? StemH - 2 * StemCope : StemH;
+    /// <summary>Length of each stem-to-flange weld: up to the flange tip, less the cope and the weld end returns.</summary>
+    public double StemFlangeWeldLength(ISection primary) =>
+        Math.Max(Math.Min(StemLength, (primary.B - primary.Tw) / 2) - StemCope - 2 * StemWeldThroat, 0);
     public double Eccentricity => StemLength + TFlange;
     public string Describe() =>
-        $"{EndPlate.Describe()}; welded T: flange {EndPlate.Bp:0}×{TFlange:0}, stem {StemLength:0}×{StemThickness:0}, height {Height:0} {TSteel}, " +
-        $"stem welds a = {StemWeldThroat:0} both sides";
+        $"{EndPlate.Describe()}; welded T: flange {EndPlate.Bp:0}×{TFlange:0}, stem {StemLength:0}×{StemThickness:0}, plate/T flange height {Height:0}, stem height at the web {StemH:0} {TSteel}, " +
+        $"stem welds a = {StemWeldThroat:0} both sides" + (StemWeldedToFlanges ? ", stem also welded to both primary flanges" : "");
 }
 
 public sealed record PlatformTMembers(ISection Primary, SteelGrade PrimarySteel, ISection Secondary, SteelGrade SecondarySteel);
@@ -60,11 +76,35 @@ public static class PlatformTChecks
         foreach (var d in HeaderPlateChecks.Detailing(AsHeader(mem, g), ep))
         {
             if (d.Name.Contains("primary")) continue;   // replaced by the T checks below
+            if (d.Name.StartsWith("Detailing: plate within secondary web")) continue;   // a full-depth plate is allowed here
             yield return Relabel(d);
         }
-        double top = ep.PlateTopFromBeamTop + ep.SecondaryTopDrop;
-        yield return D("Detailing: T clears the primary top flange", "Fabrication", "T top ≥ tf1 + r1", pri.Tf + pri.R, top);
-        yield return D("Detailing: T clears the primary bottom flange", "Fabrication", "T bottom ≤ h1 − tf1 − r1", top + g.Height, pri.H - pri.Tf - pri.R);
+        double needPlateTop = Math.Max(0, ep.NotchTop);
+        if (needPlateTop > 0)
+            yield return D("Detailing: end plate within the beam depth (top)", "Fabrication", "plate top ≥ notch", needPlateTop, ep.PlateTopFromBeamTop);
+        else if (ep.PlateTopFromBeamTop < 0)
+            yield return new CheckResult("Detailing: end plate within the beam depth (top)", "Fabrication", "plate top ≥ 0 (not above the beam)",
+                $"plate top {ep.PlateTopFromBeamTop:0.#} mm above the beam", 1, 0, "mm");
+        yield return D("Detailing: end plate within the beam depth (bottom)", "Fabrication", "plate bottom ≤ h2 − notch",
+            ep.PlateTopFromBeamTop + g.Height, sec.H - ep.NotchBottom);
+        double top = ep.PlateTopFromBeamTop + ep.SecondaryTopDrop;            // plate top in primary coordinates
+        double stemTop = g.StemTopInPrimary(pri), stemBot = stemTop + g.StemH;
+        if (g.StemWeldedToFlanges)
+        {
+            yield return D("Detailing: stem sits on the primary top flange", "Fabrication", "stem top ≥ tf1", pri.Tf - 0.5, stemTop);
+            yield return D("Detailing: stem sits on the primary bottom flange", "Fabrication", "stem bottom ≤ h1 − tf1", stemBot, pri.H - pri.Tf + 0.5);
+        }
+        else
+        {
+            yield return D("Detailing: stem clears the primary top flange", "Fabrication", "stem top ≥ tf1 + r1", pri.Tf + pri.R, stemTop);
+            yield return D("Detailing: stem clears the primary bottom flange", "Fabrication", "stem bottom ≤ h1 − tf1 − r1", stemBot, pri.H - pri.Tf - pri.R);
+        }
+        if (!g.StemWeldedToFlanges)   // a stem welded to the flanges may taper down to a shorter plate beyond the flange tips
+            yield return D("Detailing: stem not taller than the T flange", "Fabrication", "stem height ≤ plate height", g.StemH, g.Height);
+        bool flangeOutside = top < pri.Tf + pri.R || top + g.Height > pri.H - pri.Tf - pri.R;
+        if (flangeOutside)
+            yield return D("Detailing: T flange beyond the primary flange tips", "Fabrication", "stem length ≥ (b1 − tw1)/2 + 5 (T flange taller than the clear web)",
+                (pri.B - pri.Tw) / 2 + 5, g.StemLength);
         double needTop = Math.Max(0, pri.Tf + pri.R - ep.SecondaryTopDrop);
         double standoff = g.StemLength + g.TFlange + ep.Tp;      // primary web face to the secondary end
         double outstand = (pri.B - pri.Tw) / 2 + 5;
@@ -78,6 +118,12 @@ public static class PlatformTChecks
                 yield return D("Detailing: notch length clears the primary flange", "Fabrication", "stand-off + notch length ≥ (b1 − tw1)/2 + 5", outstand, standoff - ep.Tp + ep.NotchLength);
         }
         yield return D("Detailing: stem welds fit the stem", "Fabrication", "a ≤ 0.7 · tw,T", g.StemWeldThroat, 0.7 * g.StemThickness + 0.01);
+        if (g.StemWeldedToFlanges)
+        {
+            yield return D("Detailing: stem fills the clear depth (welded to both flanges)", "Fabrication", "stem height = h1 − 2·tf1",
+                pri.H - 2 * pri.Tf, g.StemH + 0.5);
+            yield return D("Detailing: stem cope clears the root radius", "Fabrication", "cope ≥ r1", pri.R, g.StemCope);
+        }
     }
 
     public static IEnumerable<CheckResult> Run(PlatformTMembers mem, PlatformTGeometry g, HeaderPlateForces f, NationalAnnex na)
@@ -86,6 +132,7 @@ public static class PlatformTChecks
         foreach (var c in HeaderPlateChecks.Run(AsHeader(mem, g), g.EndPlate, f, na))
         {
             if (c.Name.StartsWith("Bearing on the primary web")) continue;   // the T flange has free edges: checked below
+            if (c.Name.StartsWith("Secondary web shear at the end plate") || c.Name.StartsWith("Secondary web to end plate welds")) continue;   // web part only, below
             yield return Relabel(c);
         }
         {
@@ -97,17 +144,29 @@ public static class PlatformTChecks
             int nb = 2 * ep.Rows;
             yield return new CheckResult("Bearing on the T flange", "EN 1993-1-8 Table 3.4",
                 "VRd = n · Fb,Rd (end bolt values, edges as the end plate)", $"{nb} · {fb / 1e3:0.0} kN", Math.Abs(f.V), nb * fb, "N");
+            // Secondary web and its welds: only the part of the plate that lies on the web carries the shear
+            var sec = mem.Secondary;
+            double webTop = Math.Max(ep.PlateTopFromBeamTop, Math.Max(ep.NotchTop, sec.Tf + sec.R));
+            double webBot = Math.Min(ep.PlateTopFromBeamTop + ep.Hp, sec.H - Math.Max(ep.NotchBottom, sec.Tf + sec.R));
+            double hw = Math.Max(0, webBot - webTop);
+            double tShear = sec.Tw + ep.WebDoublerThickness, fyW = mem.SecondarySteel.Fy(sec.Tw);
+            yield return new CheckResult("Secondary web shear at the end plate", "EN 1993-1-1 §6.2.6 (SCI P358)",
+                "VRd = hw · (tw2 + td) · fy / (√3 · γM0), hw = plate depth on the web", $"hw = {hw:0} mm", Math.Abs(f.V), hw * tShear * fyW / (Math.Sqrt(3) * na.GammaM0), "N");
+            var wsec = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, ep.Tp), na);
+            double lwWeb = Math.Max(2 * (hw - 2 * ep.WeldThroat), 1);
+            yield return wsec.Simplified(Math.Sqrt(f.V * f.V + f.N * f.N) / lwWeb, ep.WeldThroat) with { Name = "Secondary web to end plate welds (web part)" };
         }
 
-        double v = Math.Abs(f.V), l = g.Height, e = g.Eccentricity, t = g.StemThickness;
+        double v = Math.Abs(f.V), l = g.StemH, lWeb = g.StemWebLength, e = g.Eccentricity, t = g.StemThickness;
         double fyT = g.TSteel.Fy(Math.Max(t, g.TFlange));
         // Stem: shear and bending at the weld root (elastic, shear interaction §6.2.8)
-        double vRd = l * t * fyT / (Math.Sqrt(3) * na.GammaM0);
-        yield return new CheckResult("T stem, shear", "EN 1993-1-1 §6.2.6", "VRd = hT · tw,T · fy / (√3 · γM0)", $"{l:0} · {t:0}", v, vRd, "N");
+        double vRd = lWeb * t * fyT / (Math.Sqrt(3) * na.GammaM0);
+        yield return new CheckResult("T stem, shear at the primary web", "EN 1993-1-1 §6.2.6",
+            g.StemWeldedToFlanges ? "VRd = (hT − 2·cope) · tw,T · fy / (√3 · γM0)" : "VRd = hT · tw,T · fy / (√3 · γM0)", $"{lWeb:0} · {t:0}", v, vRd, "N");
         double rho = v > 0.5 * vRd ? Math.Pow(2 * v / vRd - 1, 2) : 0;
         yield return new CheckResult("T stem, bending at the primary web", "EN 1993-1-1 §6.2.5, §6.2.8", "V · e ≤ (1 − ρ) · tw,T · hT² / 6 · fy / γM0",
             $"e = {e:0} mm" + (rho > 0 ? $", ρ = {rho:0.###}" : ""), v * e, (1 - rho) * t * l * l / 6 * fyT / na.GammaM0, "N·mm");
-        if (e > t / 0.15)
+        if (e > t / 0.15 && !g.StemWeldedToFlanges)
         {
             // Long stem: lateral-torsional buckling as a long fin plate (SCI P358), curve d
             double eps = Math.Sqrt(235 / fyT);
@@ -119,10 +178,24 @@ public static class PlatformTChecks
                 $"λ̄LT = {lam:0.###}, χLT = {chi:0.###}", v * e, chi * t * l * l / 6 * fyT / na.GammaM1, "N·mm");
         }
         // Stem welds: two lines of length hT, shear V and moment V·e (elastic weld group)
-        double lw = l - 2 * g.StemWeldThroat;
-        double fv = v / (2 * lw), fm = v * e / (2 * lw * lw / 6);
+        double lw = lWeb - 2 * g.StemWeldThroat;
         var w = new FilletWeld(mem.PrimarySteel, Math.Min(pri.Tw, t), na);
-        yield return w.Simplified(Math.Sqrt(fv * fv + fm * fm), g.StemWeldThroat) with { Name = "T stem to primary web welds (V and V·e)" };
+        double fv = v / (2 * lw), fm;
+        if (g.StemWeldedToFlanges)
+        {
+            // V into the web welds; V·e as a force pair into the welds on the top and bottom flange, along the stem
+            fm = 0;
+            yield return w.Simplified(fv, g.StemWeldThroat) with { Name = "T stem to primary web welds (V)" };
+            double hPair = v * e / (pri.H - 2 * pri.Tf);
+            double lwf = Math.Max(2 * g.StemFlangeWeldLength(pri), 1);   // one weld each flange, up to the flange tip
+            var wf = new FilletWeld(mem.PrimarySteel, Math.Min(pri.Tf, t), na);
+            yield return wf.Simplified(hPair / lwf, g.StemWeldThroat) with { Name = "T stem to primary flange welds (H = V·e / (h1 − 2·tf1))" };
+        }
+        else
+        {
+            fm = v * e / (2 * lw * lw / 6);
+            yield return w.Simplified(Math.Sqrt(fv * fv + fm * fm), g.StemWeldThroat) with { Name = "T stem to primary web welds (V and V·e)" };
+        }
         // Primary web: local shear at the stem welds and punching (SCI P358 fin plate rule)
         double fyP = mem.PrimarySteel.Fy(pri.Tw), fuP = mem.PrimarySteel.Fu(pri.Tw);
         if (g.FlangeToStemWeldThroat > 0)
@@ -132,8 +205,9 @@ public static class PlatformTChecks
             double lfs = l - 2 * g.FlangeToStemWeldThroat;
             yield return wfs.Simplified(v / (2 * lfs), g.FlangeToStemWeldThroat) with { Name = "T flange to stem welds (built-up T)" };
         }
-        yield return new CheckResult("Primary web, local shear at the stem", "EN 1993-1-1 §6.2.6 (SCI P358)", "VRd = hT · tw1 · fy / (√3 · γM0)",
-            $"{l:0} · {pri.Tw:0.#}", v, l * pri.Tw * fyP / (Math.Sqrt(3) * na.GammaM0), "N");
+        yield return new CheckResult("Primary web, local shear at the stem", "EN 1993-1-1 §6.2.6 (SCI P358)",
+            g.StemWeldedToFlanges ? "VRd = (hT − 2·cope) · tw1 · fy / (√3 · γM0)" : "VRd = hT · tw1 · fy / (√3 · γM0)",
+            $"{lWeb:0} · {pri.Tw:0.#}", v, lWeb * pri.Tw * fyP / (Math.Sqrt(3) * na.GammaM0), "N");
         // Primary web around the stem welds: the largest weld force per mm (both lines) must not shear the web out,
         // two shear planes in the web, one each side of the stem
         double fWeb = 2 * Math.Sqrt(fv * fv + fm * fm);
@@ -168,8 +242,11 @@ public static class PlatformTDesigner
     {
         tSteel ??= SteelGrade.S355;
         var pri = mem.Primary; var sec = mem.Secondary;
-        double top = Math.Max(sec.Tf + sec.R, pri.Tf + pri.R - secondaryTopDrop) + 5;
-        double bottom = Math.Min(sec.H - sec.Tf - sec.R, pri.H - pri.Tf - pri.R - secondaryTopDrop) - 5;
+        // Default as Advance Steel: end plate and T flange over the full depth of the beam (within the main beam's depth),
+        // stem coped to the clear web depth of the main beam.
+        double top = Math.Max(0, -secondaryTopDrop);
+        double bottom = Math.Min(sec.H, pri.H - secondaryTopDrop);
+        double stemH = pri.H - 2 * (pri.Tf + pri.R) - 10;
         double outstand = (pri.B - pri.Tw) / 2 + 5;
         string[] bolts = { "M16", "M20", "M24" };
         PlatformTDesign? best = null, fallback = null; double bestScore = double.MaxValue, fallbackU = double.MaxValue;
@@ -181,12 +258,15 @@ public static class PlatformTDesigner
             foreach (var aw in new double[] { 4, 5, 6 })
             for (int rows = 2; (rows - 1) * p1 + 2 * e1 <= bottom - top; rows++)
             {
-                double e1r = Math.Max(e1, Up5((0.6 * sec.H - (rows - 1) * p1) / 2));
-                if ((rows - 1) * p1 + 2 * e1r > bottom - top) e1r = Math.Floor(((bottom - top) - (rows - 1) * p1) / 2);
-                if (e1r < 1.2 * b.D0) continue;
                 double p3 = Math.Max(Up5(2.4 * b.D0), Up5(sec.Tw + 2 * aw * Math.Sqrt(2) + b.Dm));
                 double bp = p3 + 2 * e2;
-                var ep = new HeaderPlateGeometry(tp, tSteel, b, Bolts.BoltGrade.G8_8, rows, p1, p3, top, e1r, bp, aw, 0, 0, 0, secondaryTopDrop);
+                // full depth: spread the end distance so the plate fills top..bottom
+                double e1f = Math.Floor(((bottom - top) - (rows - 1) * p1) / 2);
+                if (e1f < 1.2 * b.D0) continue;
+                // bolts must sit on the web part, clear of the flange welds
+                double rowTop = top + e1f, rowBot = top + e1f + (rows - 1) * p1;
+                if (rowTop < sec.Tf + sec.R + b.Dm / 2 || rowBot > sec.H - sec.Tf - sec.R - b.Dm / 2) continue;
+                var ep = new HeaderPlateGeometry(tp, tSteel, b, Bolts.BoltGrade.G8_8, rows, p1, p3, top, e1f, bp, aw, 0, 0, 0, secondaryTopDrop);
                 bool found = false;
                 foreach (var tf in new double[] { 10, 12, 15 })
                 foreach (var tw in new double[] { 10, 12, 15, 20 })
@@ -194,7 +274,13 @@ public static class PlatformTDesigner
                 {
                     if (a > 0.7 * tw) continue;
                     double stem = Math.Max(Up5(outstand - tf - tp), 30);
-                    var g = new PlatformTGeometry(ep, tf, tw, stem, a, tSteel);
+                    double stemL = Math.Max(stem, Up5((pri.B - pri.Tw) / 2 + 5));
+                    // welded to both flanges by default: the stem sits at tf1 whatever the plate height, and may taper
+                    // down to a shorter plate beyond the flange tips
+                    bool welded = stemL >= (pri.B - pri.Tw) / 2 - 1 && pri.R + 2 < (pri.H - 2 * pri.Tf) / 4;
+                    var g = welded
+                        ? new PlatformTGeometry(ep, tf, tw, stemL, a, tSteel, 0, pri.H - 2 * pri.Tf, true, Up5(pri.R + 2))
+                        : new PlatformTGeometry(ep, tf, tw, stemL, a, tSteel, 0, Math.Min(stemH, ep.Hp));
                     var d = Verify(mem, g, combos, na);
                     double u = Math.Max(d.Outcome.Governing.Where(x => !IsMemberCheck(x)).Select(x => x.Utilization).DefaultIfEmpty(0).Max(),
                                         d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());

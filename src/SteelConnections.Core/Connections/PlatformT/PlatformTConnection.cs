@@ -31,8 +31,8 @@ public sealed record PlatformTSizes(PlatformTGeometry Geometry, ISection? CutFro
     public string Describe()
     {
         var t = Geometry;
-        string size = $"stem {t.StemLength:0.#} × {t.StemThickness:0.#}, {t.Height:0.#} mm high, {t.TSteel}, a = {t.StemWeldThroat:0.#} to the web";
-        return t.EndPlate.Describe().Replace("Header plate", "End plate") + (CutFrom is { } s ? $"; T cut from {s.Name}, {size}" : $"; T welded from plates, flange {t.EndPlate.Bp:0.#} × {t.TFlange:0.#}, {size}");
+        string size = $"stem {t.StemLength:0.#} × {t.StemThickness:0.#}, {t.StemH:0.#} mm high, {t.TSteel}, welds a = {t.StemWeldThroat:0.#} to the web" + (t.StemWeldedToFlanges ? " and both flanges" : "");
+        return t.EndPlate.Describe().Replace("Header plate", "End plate") + (CutFrom is { } s ? $"; T cut from {s.Name}, {size}" : $"; T welded from plates, flange {t.Height:0.#} × {t.EndPlate.Bp:0.#} × {t.TFlange:0.#}, {size}");
     }
 
     /// <summary>European sections to cut a T from (EN 10365). Heavy ones have the thick web that a stem needs.</summary>
@@ -65,47 +65,14 @@ public sealed class PlatformTCase : BeamIntoBeamCase
     public override IReadOnlyList<string> Warnings => base.Warnings.Concat(EndForces.Where(f => f.N > SmallTension * Math.Abs(f.V))
         .Select(f => $"{f.CaseName}: the beam pulls with {K(f.N)} kN. Bolts, plate and T are not checked for that.")).ToList();
 
-    /// <summary>
-    /// The engine's proposal has a stem that reaches past the flange of the other beam, so there are no notches. In a thin
-    /// web that long stem is too much. Then a short stem is tried, with stiffened notches in the beam that ends here.
-    /// </summary>
-    public override ConnectionDesign Design(NationalAnnex na)
-    {
-        var first = Verify(Plates(PlatformTDesigner.Design(Members, EndForces, na).Geometry), na);
-        if (first.Passes) return first;
-        ConnectionDesign best = first;
-        foreach (var g in Notched(((PlatformTSizes)first.Geometry).Geometry))
-        {
-            var d = Verify(Plates(g), na);
-            if (d.Passes) return d;
-            if (Most(d) < Most(best)) best = d;
-        }
-        return best;
-        static double Most(ConnectionDesign d) => d.Detailing.Concat(d.Governing).Max(c => c.Utilization);
-    }
+    /// <summary>The end plate and the T are as high as the beams, so the beam that ends here needs no notch.</summary>
+    public override ConnectionDesign Design(NationalAnnex na) => Verify(Plates(PlatformTDesigner.Design(Members, EndForces, na).Geometry), na);
 
-    /// <summary>The same plate and bolts with a short stem. Longer stems first: they leave more room for the spanner.</summary>
-    private IEnumerable<PlatformTGeometry> Notched(PlatformTGeometry g)
-    {
-        static double Up5(double x) => Math.Ceiling(x / 5 - 1e-9) * 5;
-        var e = g.EndPlate;
-        double clear = Primary.Tf + Primary.R, top = Math.Max(0, Up5(clear - e.SecondaryTopDrop)), bottom = Math.Max(0, Up5(e.SecondaryTopDrop + Secondary.H - (Primary.H - clear)));
-        double outstand = Math.Floor(((Secondary.B - Secondary.Tw) / 2 - 10) / 5) * 5;
-        foreach (double stem in new double[] { 60, 50, 40 })
-            foreach (double ts in new double[] { 8, 10, 12 })
-                foreach (double td in new double[] { 0, 8 })
-                    foreach (var (tw, a) in new[] { (10.0, 5.0), (10, 6), (12, 8), (15, 10) })
-                        yield return g with
-                        {
-                            StemLength = stem, StemThickness = tw, StemWeldThroat = a,
-                            EndPlate = e with
-                            {
-                                PlateTopFromBeamTop = top > 0 ? Math.Max(e.PlateTopFromBeamTop, Up5(top + ts - e.WeldThroat)) : e.PlateTopFromBeamTop,
-                                NotchTop = top, NotchBottom = bottom, NotchLength = Up5((Primary.B - Primary.Tw) / 2 + 5 - stem - g.TFlange),
-                                NotchStiffenerOutstand = outstand, NotchStiffenerThickness = ts, WebDoublerThickness = td,
-                            },
-                        };
-    }
+    /// <summary>Height between the flanges of the beam that runs on.</summary>
+    private double Between => Primary.H - 2 * Primary.Tf;
+    /// <summary>Corner cut that clears the root radius.</summary>
+    private double Cope => Math.Ceiling((Primary.R + 2) / 5) * 5;
+
     public override IConnectionGeometry StartSizes(NationalAnnex na) => Plates(PlatformTDesigner.Design(Members, Array.Empty<HeaderPlateForces>(), na).Geometry);
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na)
     {
@@ -130,11 +97,11 @@ public sealed class PlatformTCase : BeamIntoBeamCase
         var tee = new[] { "plate:tee" };
         return new PartSlot[]
         {
-            new("plate:header", End, $"End plate on the end of {End}", "tp", "bp", "steel", "top"),
+            new("plate:header", End, $"End plate on the end of {End}", "hp", "bp", "tp", "steel", "top"),
             new("weld:header", End, $"Weld between the end plate and {End}", "a") { On = new[] { "plate:header" }, Without = new Dictionary<string, object> { ["a"] = 0.0 } },
-            new("plate:tee", On, $"T on the web of {On}", "built", "section", "tf", "tw", "af", "stem", "tsteel"),
-            new("weld:tee", On, $"Welds between the T and the web of {On}", "as") { On = tee, Without = new Dictionary<string, object> { ["as"] = 0.0 } },
-            new("bolts:header", End, "Bolts between the end plate and the T", "bolt", "boltGrade", "rows", "p1", "p3", "e1") { On = new[] { "plate:header", "plate:tee" } },
+            new("plate:tee", On, $"T on the web of {On}", "full", "hs", "cope", "stem", "tw", "tf", "built", "section", "af", "tsteel"),
+            new("weld:tee", On, $"Welds between the T and {On}", "as") { On = tee, Without = new Dictionary<string, object> { ["as"] = 0.0 } },
+            new("bolts:header", End, "Bolts between the end plate and the T", "bolt", "boltGrade", "rows", "p1", "p3") { On = new[] { "plate:header", "plate:tee" } },
         }.Concat(Cuts("", null)).Concat(new[]
         {
             new PartSlot("stiffener:notch", End, $"Notch stiffeners on {End}", "bs", "ts", "past") { Required = false, Toggle = "stiff", On = new[] { "cut:top", "cut:bottom" } },
@@ -148,20 +115,22 @@ public sealed class PlatformTCase : BeamIntoBeamCase
         var sizes = (PlatformTSizes)geometry;
         var (t, g) = (sizes.Geometry, sizes.Geometry.EndPlate);
         const string bolts = "Bolts (2 columns), mm", plate = "End plate, mm", tee = "T, mm", notch = "Beam end, mm", extra = "Strengthening, mm";
-        // Without a section of its own, the list starts with one whose web is about as thick as the stem
-        string section = sizes.CutFrom?.Name ?? PlatformTSizes.Sections.OrderBy(s => Math.Abs(s.Tw - t.StemThickness)).First().Name;
+        // Without a section of its own, the list starts with one that is deep enough, with a web about as thick as the stem
+        string section = sizes.CutFrom?.Name ?? PlatformTSizes.Sections.OrderBy(s => s.H / 2 - s.Tf < t.StemLength ? 1 : 0).ThenBy(s => Math.Abs(s.Tw - t.StemThickness)).First().Name;
         return new[]
         {
             FieldOf.Bolt(bolts, "bolt", "Size", g.Bolt), FieldOf.BoltClass(bolts, "boltGrade", "Grade", g.BoltGrade), FieldOf.Number(bolts, "rows", "Rows", g.Rows, 1, 12),
-            FieldOf.Number(bolts, "p1", "Pitch p1", g.P1, 20, 300, 5), FieldOf.Number(bolts, "p3", "Gauge p3", g.P3, 20, 300, 5), FieldOf.Number(bolts, "e1", "Edge e1", g.E1, 10, 200, 5),
-            FieldOf.Number(plate, "tp", "Thickness", g.Tp, 4, 40), FieldOf.Number(plate, "bp", "Width", g.Bp, 40, 500, 5), FieldOf.Steel(plate, "steel", "Steel", g.PlateSteel),
+            FieldOf.Number(bolts, "p1", "Pitch p1", g.P1, 20, 300, 5), FieldOf.Number(bolts, "p3", "Gauge p3", g.P3, 20, 300, 5),
+            FieldOf.Number(plate, "hp", "Height", g.Hp, 40, 2000, 5), FieldOf.Number(plate, "bp", "Width", g.Bp, 40, 500, 5), FieldOf.Number(plate, "tp", "Thickness", g.Tp, 4, 40), FieldOf.Steel(plate, "steel", "Steel", g.PlateSteel),
             FieldOf.Number(plate, "top", "Top", g.PlateTopFromBeamTop, 0, 1000, 5), FieldOf.Text(plate, "from beam top"), FieldOf.Number(plate, "a", "Weld a", g.WeldThroat, 3, 20),
+            FieldOf.Check(tee, "full", "Stem up to both flanges", t.StemWeldedToFlanges),
+            FieldOf.Number(tee, "hs", "Stem height", t.StemH, 40, 2000, 5, "!full"), FieldOf.Number(tee, "cope", "Corner cut", t.StemWeldedToFlanges ? t.StemCope : Cope, 0, 200, 5, "full"),
             FieldOf.Check(tee, "built", "Welded from plates", sizes.CutFrom is null),
             FieldOf.Choice(tee, "section", "Cut from", section, PlatformTSizes.Sections.Select(s => s.Name)) with { EnabledBy = "!built" },
             FieldOf.Number(tee, "tf", "Flange", t.TFlange, 4, 60, 1, "built"), FieldOf.Number(tee, "tw", "Stem", t.StemThickness, 4, 60, 1, "built"),
             FieldOf.Number(tee, "af", "Weld a", sizes.CutFrom is null ? t.FlangeToStemWeldThroat : 5, 3, 20, 1, "built"),
             FieldOf.Number(tee, "stem", "Stem length", t.StemLength, 10, 500, 5), FieldOf.Steel(tee, "tsteel", "Steel", t.TSteel),
-            FieldOf.Number(tee, "as", "Weld to web a", t.StemWeldThroat, 3, 20),
+            FieldOf.Number(tee, "as", "Weld a", t.StemWeldThroat, 3, 20),
             FieldOf.Number(notch, "nt", "Notch top", g.NotchTop, 0, 500, 5), FieldOf.Number(notch, "nb", "bottom", g.NotchBottom, 0, 500, 5), FieldOf.Number(notch, "nl", "length", g.NotchLength, 0, 1000, 5),
             FieldOf.Number(notch, "drop", "Level drop", g.SecondaryTopDrop, 0, 1000, 5),
             FieldOf.Check(extra, "stiff", "Notch stiffeners", g.HasNotchStiffeners),
@@ -176,10 +145,13 @@ public sealed class PlatformTCase : BeamIntoBeamCase
     {
         double N(string key) => (double)v[key];
         bool stiff = (bool)v["stiff"];
+        bool full = (bool)v["full"];
+        double rows = Math.Round(N("rows"));   // the bolts are in the middle of the plate height
         var from = (bool)v["built"] ? null : PlatformTSizes.Sections.First(s => s.Name == (string)v["section"]);
-        var plate = new HeaderPlateGeometry(N("tp"), FieldOf.Steel(v["steel"]), BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), (int)Math.Round(N("rows")), N("p1"), N("p3"),
-            N("top"), N("e1"), N("bp"), N("a"), N("nt"), N("nb"), N("nl"), N("drop"), stiff ? N("bs") : 0, stiff ? N("ts") : 0, N("td"), N("past"));
-        return new PlatformTSizes(new PlatformTGeometry(plate, from?.Tf ?? N("tf"), from?.Tw ?? N("tw"), N("stem"), N("as"), FieldOf.Steel(v["tsteel"]), from is null ? N("af") : 0), from);
+        var plate = new HeaderPlateGeometry(N("tp"), FieldOf.Steel(v["steel"]), BoltSize.Get((string)v["bolt"]), BoltGrade.Parse((string)v["boltGrade"]), (int)rows, N("p1"), N("p3"),
+            N("top"), (N("hp") - (rows - 1) * N("p1")) / 2, N("bp"), N("a"), N("nt"), N("nb"), N("nl"), N("drop"), stiff ? N("bs") : 0, stiff ? N("ts") : 0, N("td"), N("past"));
+        return new PlatformTSizes(new PlatformTGeometry(plate, from?.Tf ?? N("tf"), from?.Tw ?? N("tw"), N("stem"), N("as"), FieldOf.Steel(v["tsteel"]), from is null ? N("af") : 0,
+            full ? Between : N("hs"), full, full ? N("cope") : 0), from);
     }
 }
 
@@ -211,6 +183,9 @@ public sealed class PlatformTResult : ConnectionDesign
         double corner = s.CutFrom?.R ?? t.FlangeToStemWeldThroat * Math.Sqrt(2);
         yield return D("Detailing: bolts clear the T stem", "p3 ≥ tw,T + 2 · (root radius or weld leg) + dm", t.StemThickness + 2 * corner + g.Bolt.Dm, g.P3);
         yield return D("Detailing: stem leaves room for the nuts", "stem ≥ 1.1 · d + 15", 1.1 * g.Bolt.D + 15, t.StemLength);
+        double root = m.Secondary.Tf + m.Secondary.R, first = g.PlateTopFromBeamTop + g.E1;
+        yield return D("Detailing: bolts clear the top flange of the beam", "first row ≥ tf2 + r2 + dm/2", root + g.Bolt.Dm / 2, first);
+        yield return D("Detailing: bolts clear the bottom flange of the beam", "last row ≤ h2 − tf2 − r2 − dm/2", first + (g.Rows - 1) * g.P1, m.Secondary.H - root - g.Bolt.Dm / 2);
         if (s.CutFrom is { } from)
         {
             yield return D("Detailing: T section wide enough for the end plate", "bT ≥ bp", g.Bp, from.B);
@@ -237,7 +212,10 @@ public sealed class PlatformTResult : ConnectionDesign
         "The connection is designed as a hinge at the bolts. The end moment and the sideways shear from Robot are not designed for.",
         BeamIntoBeamCase.Level(Sizes.Geometry.EndPlate.SecondaryTopDrop),
         "Twisting of the beam that runs on is not checked. The load comes from one side only, and the T makes its lever arm longer.",
-        "The shear is taken at the bolts. The stem of the T and its welds carry the moment from there to the web of the beam that runs on.",
+        Sizes.Geometry.StemWeldedToFlanges
+            ? "The shear is taken at the bolts. The welds to the web carry it. The moment from there goes into the two flanges as a pair of forces, through the welds between the stem and the flanges."
+            : "The shear is taken at the bolts. The stem of the T and its welds carry the moment from there to the web of the beam that runs on.",
+        "A plate as high as the beam is stiffer than a short one. It is still designed as a hinge.",
     };
 
     public override IReadOnlyList<(string Name, string Text)> Inputs
@@ -252,8 +230,8 @@ public sealed class PlatformTResult : ConnectionDesign
                 ("End plate", $"{g.Hp:0.#} × {g.Bp:0.#} × {g.Tp:0.#} mm, {g.PlateSteel}. e1 = {g.E1:0.#}, e2 = {g.E2:0.#} mm. Top {g.PlateTopFromBeamTop:0.#} mm below the beam top"),
                 ("Weld, end plate", $"Fillet weld both sides of the web to the plate, throat a = {g.WeldThroat:0.#} mm"),
                 ("T", (Sizes.CutFrom is { } s ? $"Cut from {s.Name}: flange {s.B:0.#} × {s.Tf:0.#}, stem {t.StemLength:0.#} × {s.Tw:0.#} mm" : $"Welded from plates: flange {g.Bp:0.#} × {t.TFlange:0.#}, stem {t.StemLength:0.#} × {t.StemThickness:0.#} mm, fillet welds a = {t.FlangeToStemWeldThroat:0.#} mm both sides")
-                    + $", {t.Height:0.#} mm high, {t.TSteel}"),
-                ("Weld, T to web", $"Fillet weld both sides of the stem to the web, throat a = {t.StemWeldThroat:0.#} mm"),
+                    + $", {t.TSteel}. T flange {t.Height:0.#} mm high, stem {t.StemH:0.#} mm high" + (t.StemWeldedToFlanges ? $", corners cut {t.StemCope:0.#} mm" : "")),
+                ("Weld, T to beam", $"Fillet weld both sides of the stem to the web{(t.StemWeldedToFlanges ? " and to both flanges" : "")}, throat a = {t.StemWeldThroat:0.#} mm"),
                 ("Bolts", $"{g.Rows} rows × 2 {g.Bolt} {g.BoltGrade}, " + (g.Rows > 1 ? $"p1 = {g.P1:0.#}, " : "") + $"p3 = {g.P3:0.#} mm. Holes {g.Bolt.D0:0.#} mm"),
             };
             if (g.NotchTop > 0 || g.NotchBottom > 0) list.Add(("Notches", $"Top {g.NotchTop:0.#} mm, bottom {g.NotchBottom:0.#} mm, length {g.NotchLength:0.#} mm"));

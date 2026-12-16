@@ -52,6 +52,14 @@ public static class HeaderPlateViews
         return (g.NotchBottom > 0 ? -s.H + g.NotchBottom + ts : -s.H + s.Tf, g.NotchTop > 0 ? -g.NotchTop - ts : -s.Tf);
     }
 
+    /// <summary>Bottom and top of the weld: on the flat part of the web, also when the plate is higher.</summary>
+    private static (double Low, double High) WeldOf(HeaderPlateDesign d)
+    {
+        var (g, s) = (d.Geometry, d.Members.Secondary);
+        double top = -g.PlateTopFromBeamTop, root = s.Tf + s.R;
+        return (Math.Max(top - g.Hp + g.WeldThroat, -s.H + root), Math.Min(top - g.WeldThroat, -root));
+    }
+
     private static View Elevation(HeaderPlateDesign d)
     {
         var v = new ViewBuilder();
@@ -140,7 +148,7 @@ public static class HeaderPlateViews
         v.Part = "plate:header";
         v.Rect(0, low, g.Tp, top, Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate));
         v.Part = "weld:header";
-        v.Rect(g.Tp, low + g.WeldThroat, g.Tp + leg, top - g.WeldThroat, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
+        v.Rect(g.Tp, WeldOf(d).Low, g.Tp + leg, WeldOf(d).High, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
         var (tone, ink, db, w) = (Fill(bad, Part.Bolts, Tone.Bolt), Ink(bad, Part.Bolts), g.Bolt.D, g.Bolt.Dm / 2);
         v.Part = "bolts:header";
         foreach (double z in Rows(g))
@@ -185,7 +193,7 @@ public static class HeaderPlateViews
 
         double first = Rows(g).First(), last = Rows(g).Last(), x = -side - 1.5 * t;
         v.Part = "plate:header";
-        v.DimV(top, 0, x, -side, $"{g.PlateTopFromBeamTop:0.#}");
+        if (g.PlateTopFromBeamTop > 0) v.DimV(top, 0, x, -side, $"{g.PlateTopFromBeamTop:0.#}");
         v.Part = "bolts:header";
         v.DimV(first, top, x, -side, $"{g.E1:0.#}");
         if (g.Rows > 1) v.DimV(last, first, x, -side, g.Rows > 2 ? $"{g.Rows - 1}×{g.P1:0.#}" : $"{g.P1:0.#}");
@@ -318,8 +326,8 @@ public static class HeaderPlateViews
         scene.Box(0, g.Tp, -g.Bp / 2, g.Bp / 2, low, top, Fill(bad, Part.Plate, Tone.Plate));
         scene.Bias = 6;
         scene.Part = "weld:header";
-        scene.Box(g.Tp, g.Tp + leg, -web - td - leg, -web - td, low + g.WeldThroat, top - g.WeldThroat, Fill(bad, Part.Weld, Tone.Weld));
-        scene.Box(g.Tp, g.Tp + leg, web, web + leg, low + g.WeldThroat, top - g.WeldThroat, Fill(bad, Part.Weld, Tone.Weld));
+        scene.Box(g.Tp, g.Tp + leg, -web - td - leg, -web - td, WeldOf(d).Low, WeldOf(d).High, Fill(bad, Part.Weld, Tone.Weld));
+        scene.Box(g.Tp, g.Tp + leg, web, web + leg, WeldOf(d).Low, WeldOf(d).High, Fill(bad, Part.Weld, Tone.Weld));
         var tone = Fill(bad, Part.Bolts, Tone.Bolt);
         scene.Part = "bolts:header";
         foreach (double z in Rows(g))

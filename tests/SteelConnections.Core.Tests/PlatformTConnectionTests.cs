@@ -23,16 +23,30 @@ public class PlatformTConnectionTests
     private static ConnectionDesign Design(string type, double v) => ConnectionTypes.All.First(t => t.Name == type).TryCreate(Joint(v), out _)!.Design(Nl);
 
     [Fact]
-    public void A_light_load_needs_no_notch_and_a_heavier_one_gets_a_short_stem_with_stiffened_notches()
+    public void The_plates_are_as_high_as_the_beam_and_the_stem_fills_the_main_beam()
     {
-        var light = Design("Platform T", 40);
-        Assert.True(light.Passes);
-        Assert.Equal(0, ((PlatformTSizes)light.Geometry).Geometry.EndPlate.NotchTop);
-        var heavy = Design("Platform T", 90);
-        var g = ((PlatformTSizes)heavy.Geometry).Geometry;
-        Assert.True(heavy.Passes);
-        Assert.True(g.EndPlate.HasNotchStiffeners && g.StemLength < ((PlatformTSizes)light.Geometry).Geometry.StemLength);
-        Assert.False(Design("Platform T", 200).Passes);
+        var d = Design("Platform T", 93);
+        var g = ((PlatformTSizes)d.Geometry).Geometry;
+        Assert.True(d.Passes);
+        Assert.Equal((190.0, 0.0, 170.0, true, 0.0), (g.EndPlate.Hp, g.EndPlate.PlateTopFromBeamTop, g.StemH, g.StemWeldedToFlanges, g.EndPlate.NotchTop));
+        Assert.False(Design("Platform T", 400).Passes);
+    }
+
+    [Fact]
+    public void The_heights_can_be_changed()
+    {
+        var d = Design("Platform T", 40);
+        var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        (v["hp"], v["top"]) = (120.0, 35.0);
+        var lower = ((PlatformTSizes)d.Case.Geometry(v)).Geometry;
+        Assert.Equal((120.0, 170.0), (lower.EndPlate.Hp, lower.StemH));   // the stem goes on up to the flanges
+        Assert.Equal(lower.EndPlate.E1 * 2 + lower.EndPlate.P1, lower.EndPlate.Hp);
+        Assert.True(d.Case.Verify(d.Case.Geometry(v), Nl).Passes);
+        (v["full"], v["hs"]) = (false, 110.0);
+        var g = ((PlatformTSizes)d.Case.Geometry(v)).Geometry;
+        Assert.Equal((110.0, false), (g.StemH, g.StemWeldedToFlanges));
+        v["hp"] = 250.0;
+        Assert.Contains(d.Case.Verify(d.Case.Geometry(v), Nl).Detailing, c => !c.Passes && c.Name.Contains("within the beam depth"));
     }
 
     [Fact]
