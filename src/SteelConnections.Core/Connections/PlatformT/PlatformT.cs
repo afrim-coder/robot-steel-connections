@@ -32,7 +32,8 @@ public sealed record PlatformTGeometry(
     double? TFlangeHeight = null,           // T flange is a separate plate: own height (null = end plate height)
     double? TFlangeWidth = null,            // own width (null = end plate width)
     double? TFlangeTopFromPlateTop = null,  // T flange top below the end plate top (null = centred on the end plate)
-    double SecondaryFlangeWeldThroat = 0) : IConnectionGeometry   // > 0: end plate also welded to both flanges of the connected beam   // corner cut of the stem at the primary web/flange root, both legs   // stem height at the primary web, centred on the plate (copes clear the flanges); null = plate height
+    double SecondaryFlangeWeldThroat = 0,
+    double TFlangeWeldThroat = 0) : IConnectionGeometry   // > 0: end plate also welded to both flanges of the connected beam   // corner cut of the stem at the primary web/flange root, both legs   // stem height at the primary web, centred on the plate (copes clear the flanges); null = plate height
 {
     /// <summary>End plate and T flange height. May be the full beam depth (plate welded to the flanges too).</summary>
     public double Height => EndPlate.Hp;
@@ -45,6 +46,22 @@ public sealed record PlatformTGeometry(
     public double TE1Bottom => TTopFromPlateTop + TH - (EndPlate.E1 + (EndPlate.Rows - 1) * EndPlate.P1);
     public double TE2 => (TB - EndPlate.P3) / 2;
     public bool EndPlateWeldedToSecondaryFlanges => SecondaryFlangeWeldThroat > 0;
+    /// <summary>T flange welded to both main-beam flanges at their tips (its back face touches the tips).</summary>
+    public bool TFlangeWeldedToPrimaryFlanges => TFlangeWeldThroat > 0;
+
+    /// <summary>Where a plate-to-flange fillet weld sits, from s = distance from the beam's outer face to the plate edge:
+    /// flush plate (s ≤ 0.5) → weld on the inside of the flange; plate edge inside the flange thickness with room for the leg
+    /// (a·√2 ≤ s ≤ tf − 3) → fillet on the outside, in the step; otherwise the weld does not fit.</summary>
+    public static FlangeWeldSide SideFor(double s, double a, double tf) =>
+        s <= 0.5 ? FlangeWeldSide.Inside : (s >= a * Math.Sqrt(2) - 0.01 && s <= tf - 3 + 0.01 ? FlangeWeldSide.Outside : FlangeWeldSide.DoesNotFit);
+    public double EndPlateStepTop => EndPlate.PlateTopFromBeamTop;
+    public double EndPlateStepBottom(ISection secondary) => secondary.H - (EndPlate.PlateTopFromBeamTop + EndPlate.Hp);
+    public double TFlangeTopInPrimary => EndPlate.PlateTopFromBeamTop + EndPlate.SecondaryTopDrop + TTopFromPlateTop;
+    public double TFlangeStepBottom(ISection primary) => primary.H - (TFlangeTopInPrimary + TH);
+    public FlangeWeldSide EndPlateWeldSideTop(ISection secondary) => SideFor(EndPlateStepTop, SecondaryFlangeWeldThroat, secondary.Tf);
+    public FlangeWeldSide EndPlateWeldSideBottom(ISection secondary) => SideFor(EndPlateStepBottom(secondary), SecondaryFlangeWeldThroat, secondary.Tf);
+    public FlangeWeldSide TFlangeWeldSideTop(ISection primary) => SideFor(TFlangeTopInPrimary, TFlangeWeldThroat, primary.Tf);
+    public FlangeWeldSide TFlangeWeldSideBottom(ISection primary) => SideFor(TFlangeStepBottom(primary), TFlangeWeldThroat, primary.Tf);
     public double StemH => StemHeight ?? TH;
     /// <summary>Stem top below the end plate top for a free stem (centred on the T flange). A stem welded to the flanges sits at tf1
     /// in main-beam coordinates instead: use <see cref="StemTopInPrimary"/>.</summary>
@@ -63,6 +80,8 @@ public sealed record PlatformTGeometry(
         $"; welded T: flange {TH:0}×{TB:0}×{TFlange:0} (separate plate, top {TTopFromPlateTop:0} mm below the end plate top), stem {StemLength:0}×{StemThickness:0}, stem height at the web {StemH:0} {TSteel}, " +
         $"stem welds a = {StemWeldThroat:0} both sides" + (StemWeldedToFlanges ? ", stem also welded to both primary flanges" : "");
 }
+
+public enum FlangeWeldSide { Inside, Outside, DoesNotFit }
 
 public sealed record PlatformTMembers(ISection Primary, SteelGrade PrimarySteel, ISection Secondary, SteelGrade SecondarySteel);
 
@@ -126,15 +145,27 @@ public static class PlatformTChecks
             g.StemThickness / 2 + g.StemWeldThroat * Math.Sqrt(2) + ep.Bolt.Dm / 2, ep.P3 / 2);
         if (g.EndPlateWeldedToSecondaryFlanges)
         {
-            yield return D("Detailing: end plate reaches the top flange (welded to the beam flanges)", "Fabrication", "plate top ≤ 0, no top notch",
-                ep.PlateTopFromBeamTop + ep.NotchTop, 0.5);
-            yield return D("Detailing: end plate reaches the bottom flange (welded to the beam flanges)", "Fabrication", "plate bottom ≥ h2, no bottom notch",
-                sec.H - 0.5, ep.PlateTopFromBeamTop + g.Height - ep.NotchBottom);
-            yield return D("Detailing: room for the beam flange welds", "Fabrication", "min(bp, b2) − tw2 − 2·r2 ≥ 4·a + 20",
-                4 * g.SecondaryFlangeWeldThroat + 20, Math.Min(ep.Bp, sec.B) - sec.Tw - 2 * sec.R);
+            if (ep.NotchTop > 0 || ep.NotchBottom > 0)
+                yield return new CheckResult("Detailing: no notch where the end plate is welded to the beam flanges", "Fabrication", "notch = 0",
+                    $"notches {ep.NotchTop:0} / {ep.NotchBottom:0} mm", 1, 0, "mm");
+            foreach (var c in FlangeWeldFit("end plate", "beam", "top", g.EndPlateStepTop, g.SecondaryFlangeWeldThroat, sec.Tf)) yield return c;
+            foreach (var c in FlangeWeldFit("end plate", "beam", "bottom", g.EndPlateStepBottom(sec), g.SecondaryFlangeWeldThroat, sec.Tf)) yield return c;
+            if (g.EndPlateWeldSideTop(sec) == FlangeWeldSide.Inside || g.EndPlateWeldSideBottom(sec) == FlangeWeldSide.Inside)
+                yield return D("Detailing: room for the beam flange welds (inside)", "Fabrication", "min(bp, b2) − tw2 − 2·r2 ≥ 4·a + 20",
+                    4 * g.SecondaryFlangeWeldThroat + 20, Math.Min(ep.Bp, sec.B) - sec.Tw - 2 * sec.R);
             yield return D("Detailing: beam flange welds fit", "Fabrication", "a ≤ 0.7 · min(tf2, tp)", g.SecondaryFlangeWeldThroat, 0.7 * Math.Min(sec.Tf, ep.Tp) + 0.01);
         }
-        if (flangeOutside)
+        if (g.TFlangeWeldedToPrimaryFlanges)
+        {
+            double tip = (pri.B - pri.Tw) / 2;
+            yield return D("Detailing: T flange touches the main beam flange tips", "Fabrication", "stem length ≥ (b1 − tw1)/2", tip - 0.01, g.StemLength);
+            yield return D("Detailing: T flange touches the main beam flange tips (gap)", "Fabrication", "stem length − (b1 − tw1)/2 ≤ 2 mm",
+                g.StemLength - tip, 2);
+            foreach (var c in FlangeWeldFit("T flange", "main beam", "top", g.TFlangeTopInPrimary, g.TFlangeWeldThroat, pri.Tf)) yield return c;
+            foreach (var c in FlangeWeldFit("T flange", "main beam", "bottom", g.TFlangeStepBottom(pri), g.TFlangeWeldThroat, pri.Tf)) yield return c;
+            yield return D("Detailing: T flange to main beam flange welds fit", "Fabrication", "a ≤ 0.7 · min(tf1, tT)", g.TFlangeWeldThroat, 0.7 * Math.Min(pri.Tf, g.TFlange) + 0.01);
+        }
+        else if (flangeOutside)
             yield return D("Detailing: T flange beyond the primary flange tips", "Fabrication", "stem length ≥ (b1 − tw1)/2 + 5 (T flange taller than the clear web)",
                 (pri.B - pri.Tw) / 2 + 5, g.StemLength);
         double needTop = Math.Max(0, pri.Tf + pri.R - ep.SecondaryTopDrop);
@@ -198,8 +229,12 @@ public static class PlatformTChecks
         {
             // Flange welds: the shear stays in the web welds (checked above); the flange welds take the flange share of N
             var sec = mem.Secondary; double af = g.SecondaryFlangeWeldThroat;
-            // inside face of each flange (the plate is flush with the outside), both sides of the web, within the plate width
-            double lf = 2 * Math.Max(Math.Min(g.EndPlate.Bp, sec.B) - sec.Tw - 2 * sec.R - 4 * af, 0);
+            // inside weld (plate flush): inside face of the flange, both sides of the web, within the plate width;
+            // outside weld (plate edge in the step): along the plate edge over the flange width
+            double LenFor(FlangeWeldSide side) => side == FlangeWeldSide.Outside
+                ? Math.Max(Math.Min(g.EndPlate.Bp, sec.B) - 2 * af, 0)
+                : Math.Max(Math.Min(g.EndPlate.Bp, sec.B) - sec.Tw - 2 * sec.R - 4 * af, 0);
+            double lf = LenFor(g.EndPlateWeldSideTop(sec)) + LenFor(g.EndPlateWeldSideBottom(sec));
             double nF = Math.Abs(f.N) * 2 * sec.B * sec.Tf / sec.A;
             var wfl = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tf, g.EndPlate.Tp), na);
             yield return wfl.Simplified(nF / Math.Max(lf, 1), af) with { Name = "Beam flanges to end plate welds (flange share of N)" };
@@ -207,6 +242,10 @@ public static class PlatformTChecks
                 "full-depth end plate welded all round gives some moment fixity; check the rotation the frame analysis assumes", "—",
                 0, double.PositiveInfinity, "—");
         }
+        if (g.TFlangeWeldedToPrimaryFlanges)
+            yield return new CheckResult("T flange welded to the main beam flanges (informative)", "—",
+                "not counted: V is taken by the stem-to-web welds and V·e by the stem-to-flange welds; these welds will attract some of that load",
+                $"a = {g.TFlangeWeldThroat:0} mm, top {g.TFlangeWeldSideTop(pri)}, bottom {g.TFlangeWeldSideBottom(pri)}", 0, double.PositiveInfinity, "—");
         double v = Math.Abs(f.V), l = g.StemH, lWeb = g.StemWebLength, e = g.Eccentricity, t = g.StemThickness;
         double fyT = g.TSteel.Fy(Math.Max(t, g.TFlange));
         // Stem: shear and bending at the weld root (elastic, shear interaction §6.2.8)
@@ -267,6 +306,20 @@ public static class PlatformTChecks
             "T = V · (e + tw1/2) must be carried by the primary", $"T = {v * (e + pri.Tw / 2) / 1e6:0.00} kNm", v * (e + pri.Tw / 2), double.PositiveInfinity, "N·mm");
     }
 
+    /// <summary>Plate edge against a flange end: flush (inside weld) or stepped inside the flange thickness (outside fillet).</summary>
+    static IEnumerable<CheckResult> FlangeWeldFit(string plate, string beam, string which, double s, double a, double tf)
+    {
+        if (s <= 0.5)
+        {
+            if (s < -0.5)
+                yield return new CheckResult($"Detailing: {plate} within the {beam} depth ({which})", "Fabrication", "plate edge not beyond the beam",
+                    $"plate {-s:0.#} mm beyond the {which} of the {beam}", 1, 0, "mm");
+            yield break;   // flush: inside weld
+        }
+        yield return D($"Detailing: {plate} to {beam} {which} flange weld (outside, in the step)", "Fabrication", "a · √2 ≤ s (fillet leg fits the step)", a * Math.Sqrt(2), s);
+        yield return D($"Detailing: {plate} overlaps the {beam} {which} flange end", "Fabrication", "s ≤ tf − 3", s, tf - 3);
+    }
+
     static CheckResult D(string name, string clause, string rule, double required, double provided) =>
         new(name, clause, rule, $"required {required:0.#} mm, provided {provided:0.#} mm", required, provided, "mm");
 }
@@ -297,7 +350,15 @@ public static class PlatformTDesigner
         double top = Math.Max(0, -secondaryTopDrop);
         double bottom = Math.Min(sec.H, pri.H - secondaryTopDrop);
         double stemH = pri.H - 2 * (pri.Tf + pri.R) - 10;
-        double outstand = (pri.B - pri.Tw) / 2 + 5;
+        double outstand = (pri.B - pri.Tw) / 2 + 5, tip = (pri.B - pri.Tw) / 2;
+        // As Afrim details it: both plates stop a few mm inside the flange thickness, so a 3 mm fillet sits on the outside in
+        // the step (leg 4.24 → step 5 mm). Flanges thinner than 8 mm leave no room: plate flush, weld on the inside.
+        const double stepA = 3;
+        double step = Math.Ceiling(stepA * Math.Sqrt(2));
+        bool secFull = top <= 0 && bottom >= sec.H;
+        bool secStep = secFull && sec.Tf >= step + 3;
+        if (secStep) { top = step; bottom = sec.H - step; }
+        double priStep = pri.Tf >= step + 3 ? step : 0;
         string[] bolts = { "M16", "M20", "M24" };
         PlatformTDesign? best = null, fallback = null; double bestScore = double.MaxValue, fallbackU = double.MaxValue;
         foreach (var name in bolts)
@@ -317,19 +378,20 @@ public static class PlatformTDesigner
                 double rowTop = top + e1f, rowBot = top + e1f + (rows - 1) * p1;
                 if (rowTop < sec.Tf + sec.R + b.Dm / 2 || rowBot > sec.H - sec.Tf - sec.R - b.Dm / 2) continue;
                 var ep0 = new HeaderPlateGeometry(tp, tSteel, b, Bolts.BoltGrade.G8_8, rows, p1, p3, top, e1f, bp, aw, 0, 0, 0, secondaryTopDrop);
-                double flangeA = Math.Max(3, Math.Min(aw, Math.Floor(0.7 * Math.Min(sec.Tf, tp))));
+                double flangeA = secStep ? stepA : Math.Max(3, Math.Min(aw, Math.Floor(0.7 * Math.Min(sec.Tf, tp))));
                 bool found = false;
                 foreach (var tf in new double[] { 10, 12, 15 })
                 foreach (var tw in new double[] { 10, 12, 15, 20 })
                 foreach (var a in new double[] { 5, 6, 8, 10, 12 })
+                foreach (var tWeld in new[] { true, false })   // T flange welded to the main beam flange tips (preferred)
                 {
                     if (a > 0.7 * tw) continue;
                     // bolts each side of the stem must clear the stem welds on the T flange
                     double p3i = Math.Max(p3, Up5(tw + 2 * a * Math.Sqrt(2) + b.Dm));
                     var ep = ep0 with { P3 = p3i, Bp = p3i + 2 * e2 };
-                    bool fullDepth = top <= 0 && bottom >= sec.H && Math.Min(ep.Bp, sec.B) - sec.Tw - 2 * sec.R >= 4 * flangeA + 20;
+                    bool fullDepth = secStep || (secFull && Math.Min(ep.Bp, sec.B) - sec.Tw - 2 * sec.R >= 4 * flangeA + 20);
                     double stem = Math.Max(Up5(outstand - tf - tp), 30);
-                    double stemL = Math.Max(stem, Up5((pri.B - pri.Tw) / 2 + 5));
+                    double stemL = tWeld ? tip : Math.Max(stem, Up5((pri.B - pri.Tw) / 2 + 5));
                     // welded to both flanges by default: the stem sits at tf1 whatever the plate height, and may taper
                     // down to a shorter plate beyond the flange tips
                     bool welded = stemL >= (pri.B - pri.Tw) / 2 - 1 && pri.R + 2 < (pri.H - 2 * pri.Tf) / 4;
@@ -338,12 +400,21 @@ public static class PlatformTDesigner
                         : new PlatformTGeometry(ep, tf, tw, stemL, a, tSteel, 0, Math.Min(stemH, ep.Hp));
                     // full-depth end plate: also welded to the inside of both beam flanges (as Afrim details it)
                     if (fullDepth) g = g with { SecondaryFlangeWeldThroat = flangeA };
+                    if (tWeld)
+                    {
+                        double th = pri.H - 2 * priStep;
+                        g = g with
+                        {
+                            TFlangeHeight = th, TFlangeTopFromPlateTop = priStep - (ep.PlateTopFromBeamTop + secondaryTopDrop),
+                            TFlangeWeldThroat = Math.Min(stepA, Math.Floor(0.7 * Math.Min(pri.Tf, tf))),
+                        };
+                    }
                     var d = Verify(mem, g, combos, na);
                     double u = Math.Max(d.Outcome.Governing.Where(x => !IsMemberCheck(x)).Select(x => x.Utilization).DefaultIfEmpty(0).Max(),
                                         d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
                     if (u < fallbackU) { fallbackU = u; fallback = d; }
                     if (!(d.Detailing.All(x => x.Passes) && d.Outcome.Governing.Where(x => !IsMemberCheck(x)).All(x => x.Passes))) continue;
-                    double score = ep.Hp * ep.Bp * (tp + tf) + ep.Hp * stem * tw + a * a * 300 + rows * 2 * 8_000 + Array.IndexOf(bolts, name) * 10_000;
+                    double score = ep.Hp * ep.Bp * (tp + tf) + ep.Hp * stem * tw + a * a * 300 + rows * 2 * 8_000 + Array.IndexOf(bolts, name) * 10_000 + (tWeld ? 0 : 50_000);
                     if (score < bestScore) { bestScore = score; best = d; }
                     found = true;
                 }

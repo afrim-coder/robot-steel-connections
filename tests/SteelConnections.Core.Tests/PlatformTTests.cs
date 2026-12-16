@@ -41,9 +41,25 @@ public class PlatformTTests
         // a T flange shorter than the end plate, still holding the bolts
         var ep = d.Geometry.EndPlate;
         double th = (ep.Rows - 1) * ep.P1 + 2 * Math.Ceiling(1.5 * ep.Bolt.D0);
-        var g = d.Geometry with { TFlangeHeight = th, StemWeldedToFlanges = d.Geometry.StemWeldedToFlanges };
+        var g = d.Geometry with { TFlangeHeight = th, TFlangeTopFromPlateTop = null, TFlangeWeldThroat = 0 };
         var v = PlatformTDesigner.Verify(Mem, g, new[] { new HeaderPlateForces("ULS", 50e3) }, NationalAnnex.Netherlands);
         Assert.True(v.Detailing.Where(x => x.Name.StartsWith("Detailing: T flange")).All(x => x.Passes));
         Assert.Equal(th, g.TH);
+    }
+
+    [Fact]
+    public void Default_welds_both_plates_to_the_beam_flanges_in_the_step()
+    {
+        var d = PlatformTDesigner.Design(Mem, new[] { new HeaderPlateForces("ULS", 50e3) }, NationalAnnex.Netherlands);
+        var g = d.Geometry;
+        Assert.True(g.TFlangeWeldedToPrimaryFlanges);
+        Assert.Equal((Hea200.B - Hea200.Tw) / 2, g.StemLength, 3);
+        Assert.Equal(180, g.TH, 3);
+        Assert.Equal(180, g.Height, 3);
+        Assert.Equal(FlangeWeldSide.Outside, g.TFlangeWeldSideTop(Hea200));
+        Assert.Equal(FlangeWeldSide.Outside, g.TFlangeWeldSideBottom(Hea200));
+        Assert.Equal(FlangeWeldSide.Outside, g.EndPlateWeldSideTop(Hea200));
+        Assert.Equal(FlangeWeldSide.Outside, g.EndPlateWeldSideBottom(Hea200));
+        Assert.True(d.Detailing.All(x => x.Passes), string.Join("\n", d.Detailing.Where(x => !x.Passes).Select(x => x.Name + " " + x.Substitution)));
     }
 }
