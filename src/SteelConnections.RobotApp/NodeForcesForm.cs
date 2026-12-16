@@ -220,6 +220,9 @@ public sealed class NodeForcesForm : Form
         var options = _report.Options(kind);
         var free = options.Where(o => o.Why == "" && !o.There).ToList();
         var here = free.Where(o => _selected != null && o.Slot.On.Contains(_selected.Key)).ToList();   // on the selected plate
+        // The part that the text beside the drawing asks for, such as "Header plate needs: bolts through the web of beam 18"
+        var asked = _report.Found?.Missing.Where(m => free.Any(o => (o.Slot.Key, o.Slot.Host) == (m.Key, m.Host))).ToList() ?? new List<PartSlot>();
+        if (asked.Count == 1) { AddPart(asked[0]); return; }
         if ((here.Count == 1 ? here : free) is { Count: 1 } one) { AddPart(one[0].Slot); return; }
         var menu = new ContextMenuStrip();
         foreach (var o in options)
@@ -229,7 +232,7 @@ public sealed class NodeForcesForm : Form
             menu.Items.Add(item);
         }
         if (options.Count == 0) menu.Items.Add(new ToolStripMenuItem("None for the members at this node") { Enabled = false });
-        menu.Closed += (_, _) => BeginInvoke((Action)menu.Dispose);
+        menu.Closed += (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)menu.Dispose); };   // the window can close with the menu open
         menu.Show(button, new Point(0, button.Height));
     }
 

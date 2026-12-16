@@ -87,5 +87,9 @@ public sealed class BeamIntoBeam
     internal static BeamIntoBeam AtCorner(JointMember primary, JointMember secondary) =>
         new(primary, secondary, secondary.Forces.Select(Of).ToList(), Array.Empty<string>()) { OnColumn = true };
 
+    /// <summary>A beam that ends against the flange of a column that runs on. The caller has checked the geometry.</summary>
+    internal static BeamIntoBeam AtColumn(JointMember column, JointMember beam, IReadOnlyList<string> warnings) =>
+        new(column, beam, beam.Forces.Select(Of).ToList(), warnings) { OnColumn = true };
+
     private static BeamIntoBeam? Fail(string why, out string reason) { reason = why; return null; }
 }

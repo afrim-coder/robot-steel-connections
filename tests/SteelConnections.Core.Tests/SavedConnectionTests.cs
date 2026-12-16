@@ -34,7 +34,7 @@ public sealed class SavedConnectionTests : IDisposable
     [InlineData("stacked", 1)]
     [InlineData("skew", 1)]
     [InlineData("corner", 2)]
-    [InlineData("beam into beam", 3)]
+    [InlineData("beam into beam", 5)]
     [InlineData("base", 1)]
     public void Every_type_comes_back_with_the_same_sizes_and_results(string name, int types)
     {

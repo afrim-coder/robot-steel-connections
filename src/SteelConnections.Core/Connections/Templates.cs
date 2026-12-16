@@ -74,7 +74,7 @@ SpliceJoint|Splice joint
 MomentColumnSplice|Moment column splice
 PfStB_DSTV_U_FREEP|Purlin splice using channels
 # Platform beams
-USClipAngle|Clip angle
+USClipAngle|Clip angle|Clip angle|beam to the web of a beam, or to the flange of an I or H column that runs on; two bolted angles
 USClipAngleSkewed|Clip angle - Skewed
 DoubleSideClipAngle|Double side clip angle
 HF_DStV_IW_IS|Double-sided clip angle + end plate
@@ -84,7 +84,7 @@ MomentEPExtension|Extended Moment end plate|Moment end plate|beam to the flange 
 MomentConnBeam2Beam|Moment Connection Beam to Beam
 DoubleSideEndPlate|Double side end plate with safety bolt
 PlatformPlate|Platform plate
-PlatformT|Platform T
+PlatformT|Platform T|Platform T|beam to beam, square; T cut from a section or welded from plates
 EndPlate_Asym|End plate at flange, reference beam
 EndEndPlate_Asym|Two end plates, reference beam
 ShearPlateNew|Shear plate|Fin plate|beam to beam, square

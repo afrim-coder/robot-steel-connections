@@ -109,9 +109,10 @@ public static class HeaderPlateViews
     }
 
     /// <summary>The beam that ends here from the side, with its notches and what strengthens them, its plate and bolts.</summary>
-    private static void EndingBeamOn(ViewBuilder v, HeaderPlateDesign d, double far)
+    /// <param name="failed">The beam fails a check that is not in this design.</param>
+    internal static void EndingBeamOn(ViewBuilder v, HeaderPlateDesign d, double far, bool failed = false)
     {
-        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
+        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d) | (failed ? Part.Secondary : Part.None));
         var (notch, past, _) = Lengths(g);
         double leg = g.WeldThroat * Math.Sqrt(2), top = -g.PlateTopFromBeamTop, low = top - g.Hp, upper = -g.NotchTop, under = -s.H + g.NotchBottom;
 
@@ -207,11 +208,39 @@ public static class HeaderPlateViews
     {
         var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d));
         var v = new ViewBuilder();
-        var (notch, past, far) = Lengths(g);
-        double t = v.Text, leg = g.WeldThroat * Math.Sqrt(2), half = Math.Max(g.Bp, s.B) / 2 + 20, mid = -p.Tw / 2, web = s.Tw / 2, td = g.WebDoublerThickness;
+        var (_, past, far) = Lengths(g);
+        double t = v.Text, half = Math.Max(g.Bp, s.B) / 2 + 20, mid = -p.Tw / 2, web = s.Tw / 2, td = g.WebDoublerThickness, db = g.Bolt.D;
 
         v.Rect(-p.Tw, -half, 0, half, Tone.Column, Ink(bad, Part.Primary));
         foreach (int k in new[] { -1, 1 }) v.Line(mid + k * p.B / 2, -half, mid + k * p.B / 2, half, Stroke.Hidden);   // flange edges
+        EndingBeamFromAboveOn(v, d, far);
+
+        double left = mid - p.B / 2, tx = far + 1.5 * t;
+        v.Part = "bolts:header";
+        v.DimV(-g.P3 / 2, g.P3 / 2, left - 1.5 * t, left, $"p3 = {g.P3:0.#}");
+        v.Part = "plate:header";
+        v.DimV(-g.Bp / 2, g.Bp / 2, left - 4 * t, left, $"{g.Bp:0.#}");
+        v.Part = "plate:header";
+        v.DimH(0, g.Tp, -half - 2 * t, -half, $"{g.Tp:0.#}");
+        v.Part = null;
+        v.Leader(-p.Tw / 2, half - 8, tx, half - 8, $"{p.Name}, tw = {p.Tw:0.#}", bad.HasFlag(Part.Primary));
+        v.Part = "bolts:header";
+        v.Leader(g.Tp + 0.3 * db, g.P3 / 2, tx, 2 * t, $"{2 * g.Rows} × {g.Bolt} {g.BoltGrade}", bad.HasFlag(Part.Bolts));
+        v.Part = null;
+        v.Leader(far - 10, 0, tx, 0, $"{s.Name}, tw = {s.Tw:0.#}", bad.HasFlag(Part.Secondary));
+        v.Part = "plate:doubler";
+        if (td > 0) v.Leader(past - 10, -web - td / 2, tx, -2 * t, $"web doubler t = {td:0.#}", bad.HasFlag(Part.Secondary));
+        v.Part = "stiffener:notch";
+        if (g.HasNotchStiffeners) v.Leader(past - 10, -web - g.NotchStiffenerOutstand * 0.7, tx, -4 * t, "notch stiffeners", bad.HasFlag(Part.Secondary));
+        return v.Build("Section from above, at the bolts");
+    }
+
+    /// <summary>The beam that ends here from above, with its plate and bolts.</summary>
+    internal static void EndingBeamFromAboveOn(ViewBuilder v, HeaderPlateDesign d, double far, bool failed = false)
+    {
+        var (g, p, s, bad) = (d.Geometry, d.Members.Primary, d.Members.Secondary, Failing(d) | (failed ? Part.Secondary : Part.None));
+        var (notch, past, _) = Lengths(g);
+        double leg = g.WeldThroat * Math.Sqrt(2), web = s.Tw / 2, td = g.WebDoublerThickness;
         double flange = g.NotchTop > 0 ? notch : g.Tp;
         v.Line(flange, -s.B / 2, flange, s.B / 2, Stroke.Hidden);
         foreach (int k in new[] { -1, 1 })
@@ -239,25 +268,7 @@ public static class HeaderPlateViews
             v.Rect(g.Tp, y - w, g.Tp + 0.65 * db, y + w, tone, ink);
             v.Line(-p.Tw - 1.1 * db - 10, y, g.Tp + 0.65 * db + 10, y, Stroke.Centre);
         }
-
-        double left = mid - p.B / 2, tx = far + 1.5 * t;
-        v.Part = "bolts:header";
-        v.DimV(-g.P3 / 2, g.P3 / 2, left - 1.5 * t, left, $"p3 = {g.P3:0.#}");
-        v.Part = "plate:header";
-        v.DimV(-g.Bp / 2, g.Bp / 2, left - 4 * t, left, $"{g.Bp:0.#}");
-        v.Part = "plate:header";
-        v.DimH(0, g.Tp, -half - 2 * t, -half, $"{g.Tp:0.#}");
         v.Part = null;
-        v.Leader(-p.Tw / 2, half - 8, tx, half - 8, $"{p.Name}, tw = {p.Tw:0.#}", bad.HasFlag(Part.Primary));
-        v.Part = "bolts:header";
-        v.Leader(g.Tp + 0.3 * db, g.P3 / 2, tx, 2 * t, $"{2 * g.Rows} × {g.Bolt} {g.BoltGrade}", bad.HasFlag(Part.Bolts));
-        v.Part = null;
-        v.Leader(far - 10, 0, tx, 0, $"{s.Name}, tw = {s.Tw:0.#}", bad.HasFlag(Part.Secondary));
-        v.Part = "plate:doubler";
-        if (td > 0) v.Leader(past - 10, -web - td / 2, tx, -2 * t, $"web doubler t = {td:0.#}", bad.HasFlag(Part.Secondary));
-        v.Part = "stiffener:notch";
-        if (g.HasNotchStiffeners) v.Leader(past - 10, -web - g.NotchStiffenerOutstand * 0.7, tx, -4 * t, "notch stiffeners", bad.HasFlag(Part.Secondary));
-        return v.Build("Section from above, at the bolts");
     }
 
     /// <summary>The beam that runs on is cut in front of the plate, or it would hide the bolts.</summary>

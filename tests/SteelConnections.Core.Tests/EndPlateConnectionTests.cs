@@ -36,7 +36,7 @@ public class EndPlateConnectionTests
         if (both) list.Add(new(3, false, -1, 0, 0, Ipe300, "S 355", loads.Select((l, i) => F(i, 0, -l.V2, -l.M2)).ToArray(), 0, 0, 1, released, 9000, spring));
         return new JointInfo(40, list);
     }
-    private static EndPlateCase Case(JointInfo j) => Assert.IsType<EndPlateCase>(Assert.Single(ConnectionTypes.All.Select(t => t.TryCreate(j, out _)), c => c != null));
+    private static EndPlateCase Case(JointInfo j) => Assert.Single(ConnectionTypes.All.Select(t => t.TryCreate(j, out _)).OfType<EndPlateCase>());
     private static EndPlateResult Design(JointInfo j) => (EndPlateResult)Case(j).Design(NationalAnnex.Netherlands);
 
     [Fact]

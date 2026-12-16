@@ -107,7 +107,7 @@ public class ConnectionTypeTests
         Assert.Equal("Cap plate", Fits(Node22()));
         Assert.Equal("Cap plate", Fits(Node14()));
         Assert.Equal("Column base plate", Fits(Node21()));
-        Assert.Equal("Fin plate, Header plate, Moment: flange plates", Fits(Node20()));
+        Assert.Equal("Fin plate, Header plate, Moment: flange plates, Clip angle, Platform T", Fits(Node20()));
         Assert.Equal("Cap plate", Fits(Node6()));
         Assert.Equal("Cap plate", Fits(Node16()));
         Assert.Equal("", Fits(Node21() with { Support = null }));   // a column end in the air

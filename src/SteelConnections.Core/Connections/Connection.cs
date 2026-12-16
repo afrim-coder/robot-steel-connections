@@ -32,6 +32,8 @@ public static class ConnectionTypes
         new HeaderPlate.HeaderPlateType(),
         new FlangePlate.FlangePlateType(),
         new EndPlate.EndPlateType(),
+        new Cleat.AngleCleatType(),
+        new PlatformT.PlatformTType(),
     };
 }
 

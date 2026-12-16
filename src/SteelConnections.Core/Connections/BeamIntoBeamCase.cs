@@ -80,7 +80,7 @@ public abstract class BeamIntoBeamCase : ConnectionCase
         {
             var list = Joint.Warnings.ToList();
             if (Fixity() is { } fixity) list.Insert(0, fixity);
-            if (Math.Abs(Primary.H - Secondary.H) > 0.5)
+            if (Math.Abs(Joint.Primary.Dz) < 0.5 && Math.Abs(Primary.H - Secondary.H) > 0.5)
                 list.Add("The beams have different depths. The design starts with their tops at one level; in Robot their centre lines are at one level. Set Level drop if needed.");
             return list;
         }
