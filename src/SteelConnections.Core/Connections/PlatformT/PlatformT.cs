@@ -405,7 +405,10 @@ public static class PlatformTChecks
         // bolts: tension in the outer row plus shear shared by all bolts
         double ftEd = gov.mRd > 0 ? m / gov.mRd * gov.ftMax / 2 : double.PositiveInfinity;
         double fvEd = Math.Abs(f.V) / (2 * ep.Rows);
-        yield return bolt.CombinedShearTension(fvEd, ftEd) with { Name = "Bolts, shear + tension (outer tension row)" };
+        // prying (EN 1993-1-8 §3.11): the larger from the end plate and the T flange, per bolt
+        double leffEpRow = Math.Min(2 * Math.PI * mEp, 4 * mEp + 1.25 * eEp), leffTRow = Math.Min(2 * Math.PI * mT, 4 * mT + 1.25 * eT);
+        double q = double.IsInfinity(ftEd) ? 0 : Math.Max(TStub.Prying(ftEd, leffEpRow, ep.Tp, fyEp, mEp, eEp, na), TStub.Prying(ftEd, leffTRow, g.TFlange, fyT, mT, eT, na));
+        yield return bolt.CombinedShearTension(fvEd, ftEd + q) with { Name = $"Bolts, shear + tension (outer tension row, prying Q = {q / 1e3:0.0} kN per bolt)" };
         // The row tension passes from the end plate into the beam web, and from the T flange into the stem (Table 6.1 rows 8/…):
         // web/stem in tension over beff = ℓeff of the T-stub, and the welds there take the row tension with V
         double ftRow = 2 * ftEd;
