@@ -21,7 +21,7 @@ internal sealed class Scene3D
     }
 
     private readonly V3 _toEye, _right, _up, _light;
-    private readonly List<(double Depth, List<Primitive> Items)> _faces = new();
+    private readonly List<(double Depth, string? Part, List<Primitive> Items)> _faces = new();
 
     /// <param name="yaw">Turn around the vertical axis, degrees.</param>
     /// <param name="pitch">Look-down angle, degrees. Negative looks up from below.</param>
@@ -34,6 +34,8 @@ internal sealed class Scene3D
         _light = (_toEye + _up * 0.6 - _right * 0.4).Unit();
     }
 
+    /// <summary>The part that what is added next belongs to.</summary>
+    public string? Part { get; set; }
     /// <summary>Moves the next parts forward in the drawing order, mm.</summary>
     public double Bias { get; set; }
     /// <summary>Turns the next upright parts upside down: z becomes this height minus z.</summary>
@@ -73,7 +75,7 @@ internal sealed class Scene3D
                 if (i == nu - 1) items.Add(new Line(S(p1), S(p2), Stroke.Solid));
                 if (j == nw - 1) items.Add(new Line(S(p2), S(p3), Stroke.Solid));
                 if (i == 0) items.Add(new Line(S(p3), S(p0), Stroke.Solid));
-                _faces.Add((((p0 + p2) * 0.5).Dot(_toEye) + Bias, items));
+                _faces.Add((((p0 + p2) * 0.5).Dot(_toEye) + Bias, Part, items));
             }
     }
 
@@ -112,7 +114,7 @@ internal sealed class Scene3D
             if (end * axis.Dot(_toEye) <= 1e-6) continue;
             V3 move = axis * (end > 0 ? to : from);
             var cap = new Polygon(ring.Select(p => S(p + move)).ToList(), tone, Stroke.Solid, 0.55 + 0.45 * Math.Max(0, end * axis.Dot(_light)));
-            _faces.Add(((centre + move).Dot(_toEye) + 1 + Bias, new List<Primitive> { cap }));
+            _faces.Add(((centre + move).Dot(_toEye) + 1 + Bias, Part, new List<Primitive> { cap }));
         }
     }
 
@@ -120,7 +122,10 @@ internal sealed class Scene3D
     {
         var v = new ViewBuilder();
         foreach (var f in _faces.OrderBy(f => f.Depth))
+        {
+            v.Part = f.Part;
             foreach (var p in f.Items) v.Add(p);
+        }
         return v.Build(title);
     }
 }

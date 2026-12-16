@@ -7,14 +7,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using SteelConnections.Core.Connections;
+using SteelConnections.Core.Parts;
 using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
 
 /// <summary>
 /// Stays open beside Robot. Ribbon with all inputs on top, the connection on the left, the results on
-/// the right. Work goes in steps: read a node, choose a connection, set its sizes, calculate. A change in the
-/// ribbon redraws the connection. Only the Calculate button fills in results.
+/// the right. Work goes in steps: read a node, put parts on the bare members one by one, set their sizes,
+/// calculate. The ribbon shows the sizes of the selected part. Only the Calculate button fills in results.
 /// </summary>
 public sealed class NodeForcesForm : Form
 {
@@ -33,9 +34,13 @@ public sealed class NodeForcesForm : Form
     private Button _calculate = null!;
     private readonly Ribbon _ribbon = new();
     private readonly DesignInputs _inputs = new();
-    private readonly RibbonGroup _typeGroup = new("Connection"), _calcGroup = new("Calculation"), _saveGroup = new("Model");
+    private readonly RibbonGroup _typeGroup = new("Ready connections"), _partsGroup = new("Parts"), _calcGroup = new("Calculation"), _saveGroup = new("Model");
     private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
     private readonly Button _templates = new() { Text = "Templates...", Width = 145, FlatStyle = FlatStyle.System };
+    private readonly PartsPanel _parts = new();
+    private ConnectionPart? _selected;
+    private readonly List<(Button Button, PartKind Kind)> _adds = new();
+    private Button _startAgain = null!;
     private Control _page = null!;   // ribbon page that holds the input groups
     private bool _loading;
     private readonly DrawingPanel _drawing = new();
@@ -89,12 +94,17 @@ public sealed class NodeForcesForm : Form
         _femPage.Controls.AddRange(new Control[] { _fem, _femText });
         _forcesPage.Controls.Add(_forces);
         // Docking runs from the last control to the first, so the title ends up at the top.
-        _split.Panel1.Controls.Add(_drawing);
+        _split.Panel1.Controls.AddRange(new Control[] { _drawing, new Splitter { Dock = DockStyle.Left, Width = 4, BackColor = Color.FromArgb(206, 208, 211) }, _parts });
         _split.Panel2.BackColor = SystemColors.Window;
         _split.Panel2.Controls.AddRange(new Control[] { _tabs, _design, _warnings, _saved, _title });
         Controls.AddRange(new Control[] { _split, _status, _ribbon });
 
-        _inputs.Edited += values => { StopFem(); _report.Change(values); ShowDesign(); SaveSoon(); };
+        _inputs.Edited += values => { StopFem(); _report.Change(values); ShowType(); SaveSoon(); };
+        _parts.Selected += p => { _selected = p; ShowSelected(); };
+        _parts.Wanted += AddPart;
+        _parts.DeleteClicked += DeletePart;
+        _parts.MoveClicked += way => { if (_selected is { } p) { _report.Move(p, way); ShowType(); SaveSoon(); } };
+        _drawing.PartClicked += key => { _selected = key is null ? Members : _report.Parts.FirstOrDefault(p => p.Key == key); ShowSelected(); };
         _saving.Tick += (_, _) => SaveNow();
         _work.Tick += (_, _) => NextNode();
         _mesh.SelectedIndexChanged += (_, _) => { if (!_loading) SaveSoon(); };
@@ -103,7 +113,7 @@ public sealed class NodeForcesForm : Form
         FormClosing += (_, _) => { StopFem(); _work.Stop(); SaveNow(); };
         Reload();
         ListSaved();
-        if (_report.Design is null && _all.Rows.Count > 0) _tabs.SelectedTab = _allPage;
+        if (_report.Found is null && _all.Rows.Count > 0) _tabs.SelectedTab = _allPage;
         WrapText();
     }
 
@@ -126,8 +136,12 @@ public sealed class NodeForcesForm : Form
         _mesh.Items.AddRange(Meshes.Select(m => (object)m.Name).ToArray());
         _mesh.SelectedIndex = 0;
         _calculate = RibbonGroup.Button("Calculate", Icons.Calculate, Calculate);
+        Button Part(string text, Bitmap icon, PartKind kind) { var b = RibbonGroup.Button(text, icon, () => { }); b.Click += (_, _) => AddClicked(b, kind); _adds.Add((b, kind)); return b; }
+        _startAgain = RibbonGroup.Button("Start again", Icons.Bare, StartAgainClicked);
         // Calculate comes before the sizes, so that it keeps its place whatever the number of inputs.
-        _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Wide(_templates).Done(),
+        _page = _ribbon.AddPage("Connection", Node(), _partsGroup.Big(Part("Add plate", Icons.Plate, PartKind.Plate)).Big(Part("Add bolts", Icons.Bolt, PartKind.Bolts)).Big(Part("Add weld", Icons.Weld, PartKind.Weld))
+                .Big(Part("Add stiffener", Icons.Stiffener, PartKind.Stiffener)).Big(Part("Add cut", Icons.Cut, PartKind.Cut)).Big(_startAgain).Done(),
+            _typeGroup.Wide(_type).Wide(_templates).Done(),
             _calcGroup.Big(_calculate).Big(RibbonGroup.Button("Propose sizes", Icons.Reset, ProposeSizes)).Done(),
             _saveGroup.Big(RibbonGroup.Button("Save", Icons.Save, SaveClicked)).Done(),
             All());
@@ -167,8 +181,8 @@ public sealed class NodeForcesForm : Form
         if (Array.FindIndex(Meshes, m => m.Size == report.Saved?.FemMesh) is >= 0 and int mesh) _mesh.SelectedIndex = mesh;
         _type.Items.Clear();
         _type.Items.AddRange(_report.Cases.Select(c => (object)c.Name).ToArray());
-        _type.SelectedIndex = _report.Design is null ? -1 : _report.Cases.ToList().IndexOf(_report.Design.Case);
         _loading = false;
+        _selected = Members;
         ShowType();
 
         _forces.Rows.Clear();
@@ -182,10 +196,82 @@ public sealed class NodeForcesForm : Form
     private void ChooseType()
     {
         if (_loading || _type.SelectedIndex < 0) return;
+        Choose(_report.Cases[_type.SelectedIndex]);
+    }
+
+    /// <summary>Puts the standard parts of this connection on the members.</summary>
+    private void Choose(ConnectionCase c)
+    {
         StopFem();
-        _report.Choose(_report.Cases[_type.SelectedIndex]);
+        _report.Choose(c);
+        _selected = _report.Parts.FirstOrDefault(p => !p.IsMembers) ?? Members;
         ShowType();
         SaveSoon();
+    }
+
+    // ---- parts
+
+    /// <summary>Stands for the members in the list. They have no part of their own until the user changes something about them.</summary>
+    private static readonly ConnectionPart Members = new(PartSlot.Members, "", new Dictionary<string, object>());
+
+    /// <summary>Adds the part if only one can be meant. Otherwise a menu shows what can be added, and why the rest cannot.</summary>
+    private void AddClicked(Button button, PartKind kind)
+    {
+        var options = _report.Options(kind);
+        var free = options.Where(o => o.Why == "" && !o.There).ToList();
+        var here = free.Where(o => _selected != null && o.Slot.On.Contains(_selected.Key)).ToList();   // on the selected plate
+        if ((here.Count == 1 ? here : free) is { Count: 1 } one) { AddPart(one[0].Slot); return; }
+        var menu = new ContextMenuStrip();
+        foreach (var o in options)
+        {
+            var item = new ToolStripMenuItem(o.There ? o.Slot.Name + " (is there)" : o.Why == "" ? o.Slot.Name : $"{o.Slot.Name}: {o.Why}") { Enabled = o.There || o.Why == "", Checked = o.There };
+            item.Click += (_, _) => AddPart(o.Slot);
+            menu.Items.Add(item);
+        }
+        if (options.Count == 0) menu.Items.Add(new ToolStripMenuItem("None for the members at this node") { Enabled = false });
+        menu.Closed += (_, _) => BeginInvoke((Action)menu.Dispose);
+        menu.Show(button, new Point(0, button.Height));
+    }
+
+    /// <summary>Adds this part, or selects it if it is there already.</summary>
+    private void AddPart(PartSlot slot)
+    {
+        if (_report.Parts.FirstOrDefault(slot.Fits) is { } there) { _selected = there; ShowSelected(); return; }
+        StopFem();
+        _selected = _report.Add(slot);
+        ShowType();
+        SaveSoon();
+    }
+
+    private void DeletePart()
+    {
+        if (_selected is not { IsMembers: false } p) return;
+        StopFem();
+        _report.Delete(p);
+        _selected = Members;
+        ShowType();
+        SaveSoon();
+    }
+
+    private void StartAgainClicked()
+    {
+        if (MessageBox.Show(this, $"Remove all parts at node {_report.Node} and start again with the bare members?" + (_report.Saved is null ? "" : " The saved connection of this node is removed too."), Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK) StartAgain();
+    }
+    private void StartAgain()
+    {
+        StopFem();
+        _report.StartAgain();
+        _selected = Members;
+        ShowType();
+        SaveNow();
+    }
+
+    /// <summary>Everything that changes when another part is selected.</summary>
+    private void ShowSelected()
+    {
+        _parts.Fill(_report, _selected);
+        _drawing.Select(_selected is { IsMembers: false } p ? p.Key : null);
+        FillInputs();
     }
 
     private void PickTemplate()
@@ -194,36 +280,43 @@ public sealed class NodeForcesForm : Form
         if (form.ShowDialog(this) == DialogResult.OK && form.Chosen is { } t) Use(t);
     }
 
-    /// <summary>Shows the node as this template, or why that is not calculated.</summary>
+    /// <summary>Puts the parts of this template on the members, if it fits here.</summary>
     private void Use(Template t)
     {
-        SaveNow();   // what was on screen stays saved
-        StopFem();
-        _report.Choose(t);
-        _loading = true;
-        _type.SelectedIndex = _report.Design is null ? -1 : _report.Cases.ToList().IndexOf(_report.Design.Case);
-        _loading = false;
-        ShowType();
-        if (_report.Design != null) SaveSoon();
+        if (_report.CaseFor(t) is { } c) Choose(c);
     }
 
-    /// <summary>Everything that changes with the node or the connection type.</summary>
+    /// <summary>Everything that changes with the node or the parts.</summary>
     private void ShowType()
     {
-        _title.Text = _report.Node is null && _report.NotCalculated == "" ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
-        FillInputs();
-        foreach (var g in new[] { _calcGroup, _saveGroup }) g.Enabled = _report.Design != null;
-        _type.Enabled = _report.Cases.Count > 0;
-        _case.Items.Clear();
-        _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
-        if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
+        _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
+        _loading = true;
+        _type.SelectedIndex = _report.HasParts ? _report.Cases.ToList().IndexOf(_report.Found!.Case) : -1;
+        _loading = false;
+        _selected = _selected is { IsMembers: false } was ? _report.Parts.FirstOrDefault(p => p.SamePlace(was)) ?? Members : Members;
+        ShowSelected();
+        foreach (var g in new[] { _calcGroup, _saveGroup }) g.Enabled = _report.HasParts;
+        _type.Enabled = _partsGroup.Enabled = _report.Cases.Count > 0;
+        _startAgain.Enabled = _report.HasParts || (_report.KeepSaved && _report.Cases.Count > 0);
+        foreach (var (b, _) in _adds) b.BackColor = Color.Transparent;
+        if (_report.Found is { Complete: false } next && _report.Cases.Count > 0)   // the next step
+        {
+            var kind = _report.HasParts ? next.Missing[0].Kind : PartKind.Plate;
+            _adds.First(a => a.Kind == kind).Button.BackColor = NextStep;
+        }
+        if (!_report.CaseNames.SequenceEqual(_case.Items.Cast<string>()))
+        {
+            _case.Items.Clear();
+            _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
+            if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
+        }
         ShowDesign();
     }
 
     private void FillInputs()
     {
         var old = _inputs.Groups;
-        if (!_inputs.Fill(_report.Design is { } d ? d.Case.Fields(d.Geometry) : new InputField[0])) return;
+        if (!_inputs.Fill(_report.Found is { } found && _selected is { } part ? found.Fields(part) : new InputField[0])) return;
         _page.SuspendLayout();
         foreach (var g in old) g.Dispose();   // also takes it off the page
         int at = _page.Controls.GetChildIndex(_calcGroup);
@@ -235,14 +328,13 @@ public sealed class NodeForcesForm : Form
     {
         StopFem();
         _report.ProposeSizes();
-        FillInputs();
-        ShowDesign();
+        ShowType();
         SaveSoon();
     }
 
     private void Calculate()
     {
-        if (_report.Design is null) return;
+        if (_report.Design is null) { if (_report.HasParts) Status(_report.Found!.Needs + ".", true); return; }
         _report.Calculate();
         ShowDesign();
         if (_running is null && _report.Fem is null && _case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
@@ -259,7 +351,9 @@ public sealed class NodeForcesForm : Form
         _saving.Stop();
         _model.Save(new[] { (_report, Meshes[_mesh.SelectedIndex].Size) });
         ShowSaved();
-        if (_report.Node is { } node && _report.Saved != null && _report.Design != null) ListRow(node, _report.ListCells(node));
+        if (_report.Node is not { } node || _report.Found is null) return;
+        if (_report.Saved != null && _report.HasParts) ListRow(node, _report.ListCells(node));
+        else if (_report.Saved is null && _model.Problem == "" && _all.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => (int)r.Tag == node) is { } gone) { _all.Rows.Remove(gone); ListText(); }
     }
 
     private void SaveClicked()
@@ -326,7 +420,7 @@ public sealed class NodeForcesForm : Form
             var report = _model.Read(node, log: false);
             if (IsDisposed) return;
             if (_proposing) report.ProposeBest(); else report.Calculate();
-            if (report.Design != null) _done.Add((report, report.Saved?.FemMesh ?? Meshes[0].Size));
+            if (report.HasParts) _done.Add((report, report.Saved?.FemMesh ?? Meshes[0].Size));
             else if (!_proposing) ListRow(node, report.ListCells(node));
             if (_queue.Count > 0) { _work.Start(); return; }
         }
@@ -370,18 +464,20 @@ public sealed class NodeForcesForm : Form
     {
         int Count(string result) => _all.Rows.Cast<DataGridViewRow>().Count(r => (string)r.Cells[2].Value == result);
         int all = _all.Rows.Count, ok = Count("OK"), open = Count(NodeReport.NoResult);
-        Set(_allText, all == 0 ? "No connections are saved for this model yet. A connection is saved as soon as you choose one at a node. Propose all does that for every node at once."
+        Set(_allText, all == 0 ? "No connections are saved for this model yet. A connection is saved as soon as you add a part at a node. Propose all does that for every node at once."
             : $"{all} saved connections. Pass: {ok}. Not calculated: {open}. Need attention: {all - ok - open}. Results are from the last calculation: click Calculate all to use the forces in Robot now. Double-click a row to open it.");
     }
 
-    /// <summary>Everything that changes when the user edits the connection.</summary>
+    private static readonly Color NextStep = Color.FromArgb(255, 226, 170);
+
+    /// <summary>The connection with its texts and results.</summary>
     private void ShowDesign()
     {
         Set(_warnings, string.Join(Environment.NewLine, new[] { _report.UpToDate ? _report.Design!.MemberWarning : "" }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
-        _design.ForeColor = _report.NotCalculated != "" ? Color.Firebrick : _report.Design is not { } d ? SystemColors.ControlText : !_report.UpToDate ? Color.FromArgb(165, 90, 0)
+        _design.ForeColor = _report.Design is not { } d ? _report.HasParts ? Color.FromArgb(165, 90, 0) : SystemColors.ControlText : !_report.UpToDate ? Color.FromArgb(165, 90, 0)
             : !d.Passes || d.Missing != "" ? Color.Firebrick : Color.DarkGreen;
-        _calculate.BackColor = _report.Design != null && !_report.UpToDate ? Color.FromArgb(255, 226, 170) : Color.Transparent;   // the next step
+        _calculate.BackColor = _report.Design != null && !_report.UpToDate ? NextStep : Color.Transparent;
         foreach (var b in _exports) b.Enabled = _report.Design != null;
         Busy(_running != null);
         Status("", false);
@@ -398,7 +494,7 @@ public sealed class NodeForcesForm : Form
             _tabs.TabPages.Clear(); _tabs.TabPages.AddRange(pages);
             _tabs.SelectedTab = pages.Contains(shown) ? shown : _forcesPage;
         }
-        _drawing.ShowDesign(_report.Design, !_report.UpToDate, _report.NotCalculated != "" ? "Not calculated" : _report.Cases.Count > 0 ? "Choose a connection at the top: in the list, or with Templates..." : "");
+        _drawing.ShowDesign(_report.Drawn, !_report.UpToDate, _report.Design != null, _report.Found?.NotThere ?? new HashSet<string>(), "");
         ShowFemTable();
         ShowFem();
     }
@@ -521,7 +617,7 @@ public sealed class NodeForcesForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        _split.SplitterDistance = (int)(_split.Width * 0.55);   // after scaling, so it holds on any screen
+        _split.SplitterDistance = (int)(_split.Width * 0.64);   // after scaling, so it holds on any screen
     }
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); _checks.ClearSelection(); _forces.ClearSelection(); _all.ClearSelection(); }

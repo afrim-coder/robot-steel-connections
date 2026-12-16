@@ -7,6 +7,7 @@ using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Members;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.CapPlate;
 
@@ -84,6 +85,8 @@ public sealed class StackedColumnCase : ConnectionCase
         var g = (StackedGeometry)geometry;
         return Plate("Plate and bolts below, mm", "below.", g.Below).Concat(Plate("Plate and bolts on top, mm", "above.", g.Above)).Concat(Below.BeamFields(g.Below)).ToList();
     }
+
+    protected override IReadOnlyList<PartSlot> MakeSlots() => Below.PlateSlots("cap", "below.").Concat(Above.PlateSlots("top", "above.")).Concat(Below.BeamSlots()).ToList();
 
     private static IEnumerable<InputField> Plate(string group, string key, CapPlateGeometry g) => new[]
     {

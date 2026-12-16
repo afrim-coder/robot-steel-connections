@@ -6,6 +6,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.HeaderPlate;
 
@@ -44,6 +45,19 @@ public sealed class HeaderPlateCase : BeamIntoBeamCase
     public override IConnectionGeometry StartSizes(NationalAnnex na) => HeaderPlateDesigner.Design(Members, Array.Empty<HeaderPlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new HeaderPlateResult(this, HeaderPlateDesigner.Verify(Members, (HeaderPlateGeometry)geometry, EndForces, na), na);
+
+    protected override IReadOnlyList<PartSlot> MakeSlots() => HeaderSlots("").Append(new PartSlot(PartSlot.Members, "", "Members", "drop")).ToList();
+    /// <param name="own">What the keys of the inputs start with.</param>
+    internal IEnumerable<PartSlot> HeaderSlots(string own) => new[]
+    {
+        new PartSlot("plate:header", End, $"Header plate on the end of {End}", own + "tp", own + "bp", own + "steel", own + "top"),
+        new PartSlot("weld:header", End, $"Weld between the header plate and {End}", own + "a") { On = new[] { "plate:header" }, Without = new Dictionary<string, object> { [own + "a"] = 0.0 } },
+        new PartSlot("bolts:header", On, $"Bolts through the web of {On}", own + "bolt", own + "boltGrade", own + "rows", own + "p1", own + "p3", own + "e1") { On = new[] { "plate:header" } },
+    }.Concat(Cuts(own, null)).Concat(new[]
+    {
+        new PartSlot("stiffener:notch", End, $"Notch stiffeners on {End}", own + "bs", own + "ts", own + "past") { Required = false, Toggle = own + "stiff", On = new[] { "cut:top", "cut:bottom" } },
+        new PartSlot("plate:doubler", End, $"Web doubler plate on {End}", own + "td", own + "past") { Required = false, Without = new Dictionary<string, object> { [own + "td"] = 0.0 }, Start = new Dictionary<string, object> { [own + "td"] = 8.0 } },
+    });
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)
     {

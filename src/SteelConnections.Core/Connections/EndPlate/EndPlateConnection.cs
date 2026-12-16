@@ -8,6 +8,7 @@ using SteelConnections.Core.Joints;
 using SteelConnections.Core.Materials;
 using SteelConnections.Core.Reporting;
 using SteelConnections.Core.Sections;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.EndPlate;
 
@@ -128,6 +129,18 @@ public sealed class EndPlateCase : ConnectionCase
         var sizes = (EndPlateSizes)geometry;
         var members = Members with { FrameBraced = sizes.Braced };
         return new EndPlateResult(this, sizes, EndPlateDesigner.Verify(members, sizes.For(members.Beam), EndForces, na), na);
+    }
+
+    protected override IReadOnlyList<PartSlot> MakeSlots()
+    {
+        string beam = BothSides ? $"beams {Joint.Beam.Bar} and {Joint.Opposite!.Bar}" : $"beam {Joint.Beam.Bar}";
+        return new[]
+        {
+            new PartSlot("plate:end", beam, $"End plate on {beam}", "tp", "bp", "steel", "extTop", "extBottom"),
+            new PartSlot("weld:end", beam, $"Welds between the end plate and {beam}", "af", "aw") { On = new[] { "plate:end" }, Without = new Dictionary<string, object> { ["af"] = 0.0, ["aw"] = 0.0 } },
+            new PartSlot("bolts:end", $"column {Joint.ColumnBelow.Bar}", $"Bolts through the flange of column {Joint.ColumnBelow.Bar}", "bolt", "boltGrade", "w", "x", "p", "above", "top", "bottom", "below") { On = new[] { "plate:end" } },
+            new PartSlot(PartSlot.Members, "", "Members", "braced"),
+        };
     }
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)

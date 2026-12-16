@@ -14,7 +14,7 @@ internal static class FlangePlateViews
     private sealed record Bad(bool Plate, bool Bolts, bool Flange);
     private static Bad Failing(FlangePlateResult r)
     {
-        var names = r.Detailing.Concat(FailedParts.Strength(r.Governing)).Where(c => !c.Passes).Select(c => c.Name).ToList();
+        var names = FailedParts.Fit(r.Detailing).Concat(FailedParts.Strength(r.Governing)).Where(c => !c.Passes).Select(c => c.Name).ToList();
         bool Any(params string[] starts) => names.Any(n => starts.Any(s => n.StartsWith(s, StringComparison.Ordinal)));
         return new(Any("Flange plate", "Bearing on the flange plate", "Detailing: plate"), Any("Flange bolts", "Detailing: pitch", "Detailing: gauge", "Detailing: nuts", "Detailing: first"),
             Any("Secondary flange", "Bearing on the secondary", "Detailing: flange", "Beam bending"));
@@ -39,7 +39,9 @@ internal static class FlangePlateViews
         var v = new ViewBuilder();
         double t = v.Text, d = g.Bolt.D, w = g.Bolt.Dm / 2;
         HeaderPlateViews.ElevationOn(v, r.HeaderDesign, g.Tf + 0.8 * d + 6, far, both);
+        v.Part = "plate:flange";
         foreach (var (z0, z1) in new[] { (0.0, g.Tf), (-s.H - g.Tf, -s.H) }) v.Rect(start, z0, end, z1, bad.Plate ? Tone.Fail : Tone.Plate, bad.Plate ? Stroke.Fail : Stroke.Solid);
+        v.Part = "bolts:flange";
         var (tone, ink) = (bad.Bolts ? Tone.Fail : Tone.Bolt, bad.Bolts ? Stroke.Fail : Stroke.Solid);
         foreach (double x in Rows(g, mid, both))
             foreach (int k in new[] { 1, -1 })   // top plate, bottom plate: heads outside, nuts inside
@@ -50,12 +52,15 @@ internal static class FlangePlateViews
                 v.Rect(x - d / 2, Z(-s.Tf - 0.8 * d), x + d / 2, Z(-s.Tf - 1.1 * d), tone, ink);
             }
         double top = g.Tf + 0.65 * d, y = top + 1.5 * t, last = end - g.EndDistance;
+        v.Part = "bolts:flange";
         v.DimH(mid, mid + g.C, y, top, $"{g.C:0.#}");
         if (g.RowsPerSide > 1) v.DimH(mid + g.C, last, y, top, g.RowsPerSide > 2 ? $"{g.RowsPerSide - 1}×{g.Pitch:0.#}" : $"{g.Pitch:0.#}");
         double tx = far + 3.5 * t;
         v.Leader(last + w, g.Tf + 0.3 * d, tx, top + 3.4 * t, $"{g.BoltsPerSide} × {g.Bolt} per plate" + (both ? " and beam" : ""), bad.Bolts);
+        v.Part = "plate:flange";
         v.Leader(end - 5, g.Tf / 2, tx, top + 1.6 * t, $"plates {g.Bf:0.#}×{g.Tf:0.#}", bad.Plate);
         if (!both) v.Leader(start + 8, g.Tf / 2, start - 20, top + 3.4 * t, "not designed", true);
+        v.Part = null;
         return v.Build("Side view");
     }
 
@@ -69,15 +74,18 @@ internal static class FlangePlateViews
         v.Rect(mid - p.B / 2, -half, mid + p.B / 2, half, Tone.Column);
         v.Rect(notch, -s.B / 2, far, s.B / 2, Tone.Beam, bad.Flange ? Stroke.Fail : Stroke.Solid);
         if (both) v.Rect(Other(far), -s.B / 2, Other(notch), s.B / 2, Tone.Beam, bad.Flange ? Stroke.Fail : Stroke.Solid);
+        v.Part = "plate:flange";
         v.Rect(start, -g.Bf / 2, end, g.Bf / 2, bad.Plate ? Tone.Fail : Tone.Plate, bad.Plate ? Stroke.Fail : Stroke.Solid);
         v.Line(notch, -g.Bf / 2, notch, g.Bf / 2, Stroke.Hidden);
         if (both) v.Line(Other(notch), -g.Bf / 2, Other(notch), g.Bf / 2, Stroke.Hidden);
         foreach (int k in new[] { -1, 1 })
         {
+            v.Part = null;
             v.Line(mid + k * p.B / 2, -g.Bf / 2, mid + k * p.B / 2, g.Bf / 2, Stroke.Hidden);
             v.Line(mid + k * p.Tw / 2, -half, mid + k * p.Tw / 2, half, Stroke.Hidden);
             v.Line(g.Header.Tp, k * s.Tw / 2, far, k * s.Tw / 2, Stroke.Hidden);
             if (both) v.Line(Other(g.Header.Tp), k * s.Tw / 2, Other(far), k * s.Tw / 2, Stroke.Hidden);
+            v.Part = "bolts:flange";
             foreach (double x in Rows(g, mid, both))
             {
                 double y = k * g.Gauge / 2, d = g.Bolt.D0;
@@ -88,16 +96,24 @@ internal static class FlangePlateViews
             }
         }
         double left = both ? Other(far) : mid - p.B / 2;
+        v.Part = "bolts:flange";
         v.DimH(mid, mid + g.C, -half - 2 * t, -half, $"{g.C:0.#}");
         if (g.RowsPerSide > 1) v.DimH(mid + g.C, last, -half - 2 * t, -half, g.RowsPerSide > 2 ? $"{g.RowsPerSide - 1}×{g.Pitch:0.#}" : $"{g.Pitch:0.#}");
+        v.Part = "plate:flange";
         v.DimH(last, end, -half - 2 * t, -half, $"{g.EndDistance:0.#}");
         if (both) v.DimH(start, end, -half - 4.5 * t, -half, $"{g.Lf:0.#}");
+        v.Part = "bolts:flange";
         v.DimV(-g.Gauge / 2, g.Gauge / 2, left - 1.5 * t, left, $"g = {g.Gauge:0.#}");
+        v.Part = "plate:flange";
         v.DimV(-g.Bf / 2, g.Bf / 2, left - 4 * t, left, $"{g.Bf:0.#}");
         double tx = far + 1.5 * t;
+        v.Part = null;
         v.Leader(mid + p.B / 2 - 8, half - 10, tx, half - 10, p.Name);
+        v.Part = "bolts:flange";
         v.Leader(last, g.Gauge / 2, tx, g.Gauge / 2, $"{g.BoltsPerSide} × {g.Bolt} {g.BoltGrade}", bad.Bolts);
+        v.Part = "plate:flange";
         v.Leader(end - 5, 0, tx, 0, $"t = {g.Tf:0.#} {g.PlateSteel}", bad.Plate);
+        v.Part = null;
         v.Leader(far - 10, -s.B / 2 + 8, tx, -s.B / 2 + 8, s.Name, bad.Flange);
         return v.Build("From above: top plate");
     }
@@ -122,10 +138,12 @@ internal static class FlangePlateViews
         }
         var (plate, bolt) = (bad.Plate ? Tone.Fail : Tone.Plate, bad.Bolts ? Tone.Fail : Tone.Bolt);
         double d = g.Bolt.D, w = g.Bolt.Dm / 2, up = scene.EyeZ > 0 ? 1 : -1;
+        scene.Part = "plate:flange";
         scene.Bias = 12 * up;
         scene.Box(start, end, -g.Bf / 2, g.Bf / 2, 0, g.Tf, plate);
         scene.Bias = -12 * up;
         scene.Box(start, end, -g.Bf / 2, g.Bf / 2, -s.H - g.Tf, -s.H, plate);
+        scene.Part = "bolts:flange";
         foreach (double x in Rows(g, mid, both))
             foreach (int k in new[] { -1, 1 })
             {

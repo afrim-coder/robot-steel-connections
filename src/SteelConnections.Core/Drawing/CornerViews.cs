@@ -28,14 +28,17 @@ internal static class CornerViews
 
     private static View FirstBeam(CapPlateDesign cap, HeaderPlateDesign head)
     {
-        var (g, bad) = (head.Geometry, head.Detailing.Concat(FailedParts.Strength(head.Outcome.Governing)).Any(c => !c.Passes));
+        var (g, bad) = (head.Geometry, FailedParts.Fit(head.Detailing).Concat(FailedParts.Strength(head.Outcome.Governing)).Any(c => !c.Passes));
         var v = new ViewBuilder();
         CapPlateViews.BeamSide(v, cap, CapPlateViews.Half(cap), CapPlateParts.Failing(cap), 0);
         CapPlateViews.ColumnSide(v, cap, CapPlateViews.Half(cap));
         double top = cap.Members.Beam.H - g.SecondaryTopDrop - g.PlateTopFromBeamTop, half = CapPlateViews.Half(cap);
+        v.Part = "plate:header";
         v.Rect(-g.Bp / 2, top - g.Hp, g.Bp / 2, top, bad ? Tone.Fail : Tone.Plate, bad ? Stroke.Fail : Stroke.Solid);
+        v.Part = "bolts:header";
         for (int i = 0; i < g.Rows; i++)
             foreach (int k in new[] { -1, 1 }) v.Add(new Circle(new Pt(k * g.P3 / 2, top - g.E1 - i * g.P1), g.Bolt.D / 2, Tone.Bolt, Stroke.Solid));
+        v.Part = "plate:header";
         v.Leader(g.Bp / 2 - 4, top - 8, half + 1.5 * v.Text, top - 8, "header plate", bad);
         return v.Build("Side view of the first beam");
     }
@@ -46,7 +49,9 @@ internal static class CornerViews
         CapPlateViews.PlanOn(v, cap);
         var (g, s) = (head.Geometry, head.Members.Secondary);
         double face = cap.Members.Beam.Tw / 2, end = face + g.Tp, far = cap.Geometry.Bp / 2 + 90;
+        v.Part = "plate:header";
         v.Rect(-g.Bp / 2, side * face, g.Bp / 2, side * end, Tone.Plate);
+        v.Part = null;
         double flange = side * (end + g.NotchLength);
         foreach (int k in new[] { -1, 1 })
         {

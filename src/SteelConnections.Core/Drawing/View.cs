@@ -5,14 +5,18 @@ using System.Linq;
 namespace SteelConnections.Core.Drawing;
 
 /// <summary>Fill colour by part. The renderer (window or PDF) picks the actual colours.</summary>
-public enum Tone { None, Beam, Plate, Column, Stiffener, Bolt, Weld, Concrete, Grout, Fail }
+public enum Tone { None, Paper, Beam, Plate, Column, Stiffener, Bolt, Weld, Concrete, Grout, Fail }
 
 /// <summary>Line type. Fail is the same as Solid but red.</summary>
 public enum Stroke { None, Solid, Hidden, Centre, Dimension, Fail }
 
 public readonly record struct Pt(double X, double Y);
 
-public abstract record Primitive;
+public abstract record Primitive
+{
+    /// <summary>Key of the part it belongs to, as in PartSlot. Null for the members and everything else.</summary>
+    public string? Part { get; init; }
+}
 /// <param name="Light">0..1 brightness, used by the 3D view.</param>
 /// <param name="Colour">Red, green, blue as 0xRRGGBB, instead of the colour of the tone. Used for FEM results.</param>
 public sealed record Polygon(IReadOnlyList<Pt> Points, Tone Fill, Stroke Stroke, double Light = 1, int? Colour = null) : Primitive;
@@ -26,13 +30,27 @@ public sealed record Label(Pt At, string Text, int Anchor, double Size, bool Ver
 public sealed record Picture(Pt Low, Pt High, int Width, int Height, int[] Rgb) : Primitive;
 
 /// <summary>One drawing view in mm, y up. Draw the primitives in order.</summary>
-public sealed record View(string Title, IReadOnlyList<Primitive> Primitives, double MinX, double MinY, double MaxX, double MaxY);
+public sealed record View(string Title, IReadOnlyList<Primitive> Primitives, double MinX, double MinY, double MaxX, double MaxY)
+{
+    /// <summary>Only the shapes, fitted to them.</summary>
+    public View WithoutText()
+    {
+        var shapes = Primitives.Where(p => p is Polygon or Line { Stroke: not Stroke.Dimension } or Circle { Stroke: not Stroke.Dimension }).ToList();
+        var points = shapes.SelectMany(p => p is Polygon g ? g.Points : p is Circle c ? new[] { new Pt(c.Centre.X - c.Radius, c.Centre.Y - c.Radius), new Pt(c.Centre.X + c.Radius, c.Centre.Y + c.Radius) } : new Pt[0]).ToList();
+        return points.Count == 0 ? this : this with { Primitives = shapes, MinX = points.Min(p => p.X), MaxX = points.Max(p => p.X), MinY = points.Min(p => p.Y), MaxY = points.Max(p => p.Y) };
+    }
+
+    /// <summary>The same view without some parts. It keeps its size, so that nothing moves when a part is added.</summary>
+    public View Without(ISet<string> parts) => parts.Count == 0 ? this : this with { Primitives = Primitives.Where(p => p.Part is null || !parts.Contains(p.Part)).ToList() };
+}
 
 /// <summary>Collects primitives and keeps the extents.</summary>
 public sealed class ViewBuilder
 {
     private readonly List<Primitive> _items = new();
     private double _x0 = double.MaxValue, _y0 = double.MaxValue, _x1 = double.MinValue, _y1 = double.MinValue;
+    /// <summary>The part that what is added next belongs to.</summary>
+    public string? Part { get; set; }
     /// <summary>Text height, mm.</summary>
     public double Text { get; set; } = 14;
 
@@ -58,7 +76,7 @@ public sealed class ViewBuilder
         return Mirror is null && Flip is null && Turn == 0 && Shift == (0, 0) ? p : p switch
         {
             Polygon g => g with { Points = g.Points.Select(M).ToList() },
-            Line l => new Line(M(l.A), M(l.B), l.Stroke),
+            Line l => l with { A = M(l.A), B = M(l.B) },
             Circle c => c with { Centre = M(c.Centre) },
             Label t => t with { At = M(t.At) },
             _ => p,
@@ -68,6 +86,7 @@ public sealed class ViewBuilder
     public void Add(Primitive p)
     {
         p = Turned(p);
+        if (Part != null) p = p with { Part = Part };
         _items.Add(p);
         switch (p)
         {

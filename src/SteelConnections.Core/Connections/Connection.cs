@@ -6,6 +6,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Materials;
+using SteelConnections.Core.Parts;
 using SteelConnections.Core.Reporting;
 
 namespace SteelConnections.Core.Connections;
@@ -79,6 +80,22 @@ public abstract class ConnectionCase
     /// <summary>Ribbon inputs for a geometry, and the geometry for the values of all those inputs.</summary>
     public abstract IReadOnlyList<InputField> Fields(IConnectionGeometry geometry);
     public abstract IConnectionGeometry Geometry(IReadOnlyDictionary<string, object> values);
+
+    /// <summary>The parts this connection can have, each with its inputs.</summary>
+    public IReadOnlyList<PartSlot> Slots => _slots ??= MakeSlots();
+    private IReadOnlyList<PartSlot>? _slots;
+    protected abstract IReadOnlyList<PartSlot> MakeSlots();
+
+    /// <summary>The inputs of the usual sizes. Kept, because every step of the user needs them.</summary>
+    internal IReadOnlyDictionary<string, object> Usual(NationalAnnex na)
+    {
+        if (_usual.Annex != na) _usual = (na, PartList.Inputs(this, StartSizes(na)));
+        return _usual.Inputs!;
+    }
+    private (NationalAnnex? Annex, IReadOnlyDictionary<string, object>? Inputs) _usual;
+
+    /// <summary>Changes inputs so that members without parts look as they are in the model. There says which parts are there.</summary>
+    internal virtual void Bare(IDictionary<string, object> values, Func<string, bool> there) { }
 
     protected static string K(double n) => (n / 1e3).ToString("0.0");
     protected static string M(double nmm) => (nmm / 1e6).ToString("0.0");

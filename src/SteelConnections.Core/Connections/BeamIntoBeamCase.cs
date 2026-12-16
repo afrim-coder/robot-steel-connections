@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Materials;
+using SteelConnections.Core.Parts;
 using SteelConnections.Core.Sections;
 
 namespace SteelConnections.Core.Connections;
@@ -26,6 +27,22 @@ public abstract class BeamIntoBeamCase : ConnectionCase
     /// <summary>The beam that ends here.</summary>
     protected ISection Secondary { get; }
     protected SteelGrade SecondarySteel { get; }
+
+    /// <summary>The beam that runs on, and the one that ends here, by number.</summary>
+    protected string On => $"beam {Joint.Primary.Bar}";
+    protected string End => $"beam {Joint.Secondary.Bar}";
+
+    /// <summary>The notches in the beam that ends here. They have one length.</summary>
+    protected IEnumerable<PartSlot> Cuts(string own, string? off)
+    {
+        static double Up5(double x) => Math.Max(10, Math.Ceiling(x / 5) * 5);
+        double depth = Up5(Primary.Tf + Primary.R), length = Up5((Primary.B - Primary.Tw) / 2 + 10);
+        PartSlot Cut(string where, string key) => new("cut:" + where, End, $"Notch at the {where} of {End}", own + key, own + "nl")
+        {
+            Required = false, Off = off, Without = new Dictionary<string, object> { [own + key] = 0.0, [own + "nl"] = 0.0 }, Start = new Dictionary<string, object> { [own + key] = depth, [own + "nl"] = length },
+        };
+        return new[] { Cut("top", "nt"), Cut("bottom", "nb") };
+    }
 
     /// <summary>Which forces the connection is designed for.</summary>
     protected abstract string ForceNote { get; }

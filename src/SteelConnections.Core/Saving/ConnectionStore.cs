@@ -14,8 +14,8 @@ namespace SteelConnections.Core.Saving;
 /// </summary>
 public sealed class ConnectionStore
 {
-    /// <summary>Raise when an older plugin could not read the file correctly any more.</summary>
-    public const int Schema = 1;
+    /// <summary>Raise when an older plugin could not read the file correctly any more. 2: a connection is a list of parts.</summary>
+    public const int Schema = 2;
     public const string Extension = ".connections.json";
 
     [DataContract]
@@ -53,12 +53,12 @@ public sealed class ConnectionStore
     }
 
     /// <summary>
-    /// Adds these connections or replaces those at the same nodes. Reads the file again first, so that
+    /// Adds these connections or replaces those at the same nodes. One without parts is removed. Reads the file again first, so that
     /// what a colleague saved at other nodes in the meantime stays.
     /// </summary>
     public void Put(IReadOnlyCollection<SavedConnection> connections)
     {
-        var all = Load().Where(o => connections.All(n => n.Node != o.Node)).Concat(connections).OrderBy(x => x.Node).ToList();
+        var all = Load().Where(o => connections.All(n => n.Node != o.Node)).Concat(connections.Where(n => !n.IsEmpty)).OrderBy(x => x.Node).ToList();
         var name = Path.GetFileName(FilePath);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         string temp = FilePath + ".tmp", backup = FilePath + ".bak";

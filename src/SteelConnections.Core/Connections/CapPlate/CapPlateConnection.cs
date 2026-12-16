@@ -7,6 +7,7 @@ using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Members;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.CapPlate;
 
@@ -87,6 +88,25 @@ public sealed class CapPlateCase : ConnectionCase
             FieldOf.Number(plate, "tp", "Thickness", g.Tp, 4, 80), FieldOf.Steel(plate, "steel", "Steel", g.PlateSteel),
             FieldOf.Number(weld, "a", "Throat a", g.ColumnWeldThroat, 3, 20), FieldOf.Check(weld, "contact", "End machined", g.ContactBearing),
         }.Concat(BeamFields(g)).ToList();
+    }
+
+    protected override IReadOnlyList<PartSlot> MakeSlots() => PlateSlots("cap", "").Concat(BeamSlots()).ToList();
+    /// <param name="own">What the keys of the inputs start with.</param>
+    internal IEnumerable<PartSlot> PlateSlots(string role, string own)
+    {
+        string column = $"column {Joint.Column.Bar}", beam = $"beam {Joint.BeamA.Bar}", plate = "plate:" + role;
+        return new[]
+        {
+            new PartSlot(plate, column, Joint.Above ? $"Plate under {column}" : $"Cap plate on {column}", own + "lp", own + "bp", own + "tp", own + "steel"),
+            new PartSlot("weld:" + role, column, $"Weld between the plate and {column}", own + "a", own + "contact") { On = new[] { plate }, Without = new Dictionary<string, object> { [own + "a"] = 0.0 } },
+            new PartSlot("bolts:" + role, beam, $"Bolts through the {(Joint.Above ? "top" : "bottom")} flange of {beam}", own + "bolt", own + "boltGrade", own + "p", own + "g") { On = new[] { plate } },
+        };
+    }
+    internal IEnumerable<PartSlot> BeamSlots()
+    {
+        string beam = $"beam {Joint.BeamA.Bar}";
+        yield return new PartSlot("stiffener:web", beam, $"Web stiffeners in {beam}", "bs", "ts", "as") { Required = false, Toggle = "stiff" };
+        if (IsBeamEnd) yield return new PartSlot(PartSlot.Members, "", "Members", "end");
     }
 
     /// <summary>Inputs for what is done to the beam.</summary>

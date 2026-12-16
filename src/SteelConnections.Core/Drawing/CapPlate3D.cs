@@ -25,7 +25,7 @@ public static class CapPlate3D
         Beam(s, below, Math.Max(Half(below), Half(above)), CapPlateParts.Failing(below) | CapPlateParts.Failing(above));
         Column(s, below);
         s.Mirror = below.Members.Beam.H;
-        Column(s, above);
+        Column(s, above, "top");
         return s.Build();
     }
 
@@ -41,6 +41,7 @@ public static class CapPlate3D
         s.Box(from, half, -b.B / 2, b.B / 2, b.H - b.Tf, b.H, beam);
         if (g.Stiffeners is not { } st) return;
         var tone = bad.HasFlag(CapPlatePart.Stiffeners) ? Tone.Fail : Tone.Stiffener;
+        s.Part = "stiffener:web";
         foreach (int side in new[] { -1, 1 })
         {
             // Stands on the bottom flange: in front of it from above, behind it from below.
@@ -49,22 +50,26 @@ public static class CapPlate3D
             double y0 = side * b.Tw / 2, y1 = side * (b.Tw / 2 + st.Bs);
             s.Box(-st.Ts / 2, st.Ts / 2, Math.Min(y0, y1), Math.Max(y0, y1), b.Tf, b.H - b.Tf, tone);
         }
-        s.Bias = 0;
+        (s.Bias, s.Part) = (0, null);
     }
 
     /// <summary>Column below the beam with its plate, weld and bolts.</summary>
-    internal static void Column(Scene3D s, CapPlateDesign d)
+    internal static void Column(Scene3D s, CapPlateDesign d, string role = "cap")
     {
         var (g, b, c, bad) = (d.Geometry, d.Members.Beam, d.Members.Column, CapPlateParts.Failing(d));
         Tone T(CapPlatePart p, Tone normal) => bad.HasFlag(p) ? Tone.Fail : normal;
         double leg = g.ColumnWeldThroat * Math.Sqrt(2);
         var frame = s.Frame;
+        s.Part = "plate:" + role;
         s.Frame = (frame.Turn - g.SkewDeg, frame.X, frame.Y, frame.Z);   // plate and column are square to each other, the bolts follow the beam
         s.Box(-g.Lp / 2, g.Lp / 2, -g.Bp / 2, g.Bp / 2, -g.Tp, 0, T(CapPlatePart.Plate, Tone.Plate));
+        s.Part = "weld:" + role;
         s.Box(-c.H / 2 - leg, c.H / 2 + leg, -c.B / 2 - leg, c.B / 2 + leg, -g.Tp - leg, -g.Tp, T(CapPlatePart.ColumnWeld, Tone.Weld));
+        s.Part = null;
         s.Box(-c.H / 2, c.H / 2, -c.B / 2, c.B / 2, -g.Tp - 180, -g.Tp - leg, Tone.Column);
         s.Frame = frame;
         var boltTone = T(CapPlatePart.Bolts, Tone.Bolt);
+        s.Part = "bolts:" + role;
         foreach (var (x, y) in CapPlateViews.Bolts(g))
         {
             double db = g.Bolt.D;
@@ -72,5 +77,6 @@ public static class CapPlate3D
             s.Prism(x, y, db / 2, 10, b.Tf + 0.8 * db, b.Tf + 1.1 * db, boltTone);
             s.Prism(x, y, g.Bolt.Dm / 2, 6, -g.Tp - 0.65 * db, -g.Tp, boltTone);
         }
+        s.Part = null;
     }
 }

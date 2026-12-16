@@ -8,6 +8,7 @@ using SteelConnections.Core.Joints;
 using SteelConnections.Core.Materials;
 using SteelConnections.Core.Reporting;
 using SteelConnections.Core.Sections;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.FinPlate;
 
@@ -41,6 +42,19 @@ public sealed class FinPlateCase : BeamIntoBeamCase
     public override IConnectionGeometry StartSizes(NationalAnnex na) => FinPlateDesigner.Design(Members, Array.Empty<FinPlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new FinPlateResult(this, FinPlateDesigner.Verify(Members, (FinPlateGeometry)geometry, EndForces, na), na);
+
+    protected override IReadOnlyList<PartSlot> MakeSlots() => new[]
+    {
+        new PartSlot("plate:fin", On, $"Fin plate on {On}", "tp", "e1", "e2", "steel", "extended"),
+        new PartSlot("weld:fin", On, $"Weld between the fin plate and {On}", "a") { On = new[] { "plate:fin" }, Without = new Dictionary<string, object> { ["a"] = 0.0 } },
+        new PartSlot("bolts:fin", End, $"Bolts through the web of {End}", "bolt", "boltGrade", "rows", "p1", "first", "e2b") { On = new[] { "plate:fin" } },
+    }.Concat(Cuts("", "extended")).Append(new PartSlot(PartSlot.Members, "", "Members", "gap", "drop")).ToList();
+
+    /// <summary>Without plate and notches the beam stops beside the flange of the other one, as with an extended plate.</summary>
+    internal override void Bare(IDictionary<string, object> values, Func<string, bool> there)
+    {
+        if (!there("plate:fin")) values["extended"] = !there("cut:top") && !there("cut:bottom");
+    }
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)
     {

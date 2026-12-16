@@ -7,6 +7,7 @@ using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.FlangePlate;
 
@@ -66,6 +67,16 @@ public sealed class FlangePlateCase : BeamIntoBeamCase
     public override IConnectionGeometry StartSizes(NationalAnnex na) => FlangePlateDesigner.Design(Members, Array.Empty<FlangePlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new FlangePlateResult(this, FlangePlateDesigner.Verify(Members, (FlangePlateGeometry)geometry, EndForces, na), na);
+
+    protected override IReadOnlyList<PartSlot> MakeSlots()
+    {
+        string beams = BothSides ? $"{End} and beam {Joint.Opposite!.Bar}" : End;
+        return new[]
+        {
+            new PartSlot("plate:flange", End, $"Flange plates, top and bottom, on {beams}", "tf", "bf", "steel", "end"),
+            new PartSlot("bolts:flange", End, $"Bolts through the flanges of {beams}", "bolt", "boltGrade", "rows", "p", "g", "c") { On = new[] { "plate:flange" } },
+        }.Concat(Header.HeaderSlots(Own)).ToList();
+    }
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)
     {

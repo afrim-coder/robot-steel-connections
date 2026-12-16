@@ -6,6 +6,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Materials;
+using SteelConnections.Core.Parts;
 using SteelConnections.Core.Reporting;
 using SteelConnections.Core.Sections;
 
@@ -70,6 +71,17 @@ public sealed class BasePlateCase : ConnectionCase
     public override IConnectionGeometry StartSizes(NationalAnnex na) => BasePlateDesigner.Design(Members, Array.Empty<BasePlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new BasePlateResult(this, BasePlateDesigner.Verify(Members, (BasePlateGeometry)geometry, ColumnForces, na), na);
+
+    protected override IReadOnlyList<PartSlot> MakeSlots()
+    {
+        string column = $"column {_column.Bar}";
+        return new[]
+        {
+            new PartSlot("plate:base", column, $"Base plate under {column}", "lp", "bp", "tp", "steel"),
+            new PartSlot("weld:base", column, $"Weld between the base plate and {column}", "a") { On = new[] { "plate:base" }, Without = new Dictionary<string, object> { ["a"] = 0.0 } },
+            new PartSlot("anchors:base", column, "Anchors in the foundation", "anchor", "anchorGrade", "px", "py", "concrete", "grout", "fl", "fb") { On = new[] { "plate:base" }, Without = new Dictionary<string, object> { ["grout"] = 0.0 } },
+        };
+    }
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)
     {

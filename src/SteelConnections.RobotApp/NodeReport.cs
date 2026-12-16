@@ -11,6 +11,7 @@ using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Connections.Corner;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
+using SteelConnections.Core.Parts;
 using SteelConnections.Core.Reporting;
 using SteelConnections.Core.Saving;
 using SteelConnections.Fem;
@@ -19,14 +20,15 @@ using SteelConnections.Reporting;
 namespace SteelConnections.RobotApp;
 
 /// <summary>
-/// What the reader found at one node and the connection the user models there. Nothing is designed or calculated
-/// by itself: the user chooses a type, sets the sizes, and then calls Calculate.
+/// What the reader found at one node and the connection the user builds there. It starts with the bare members.
+/// The user adds parts: plates, bolts, welds. Which connection type that is follows from the parts. Nothing is
+/// designed or calculated by itself.
 /// </summary>
 public sealed class NodeReport
 {
     public sealed record Row(int Bar, string End, string Section, string Material, ForceSet Forces);
 
-    private static readonly NationalAnnex Annex = NationalAnnex.Netherlands;
+    internal static readonly NationalAnnex Annex = NationalAnnex.Netherlands;
     private readonly IReadOnlyList<string> _modelWarnings;
     private readonly IReadOnlyList<(string Type, string Why)> _refused;
 
@@ -34,14 +36,21 @@ public sealed class NodeReport
     public IReadOnlyList<Row> Rows { get; }
     /// <summary>The connection types that fit this joint.</summary>
     public IReadOnlyList<ConnectionCase> Cases { get; }
-    /// <summary>The connection on screen with its sizes. Null until a type is chosen. Its strength checks count only after Calculate.</summary>
-    public ConnectionDesign? Design { get; private set; }
+    /// <summary>What the user put on the members, in the order of the list.</summary>
+    public IReadOnlyList<ConnectionPart> Parts { get; private set; } = new ConnectionPart[0];
+    public bool HasParts => Parts.Any(p => !p.IsMembers);
+    /// <summary>What the parts add up to. Null if no connection type fits the joint.</summary>
+    public Recognition? Found { get; private set; }
+    /// <summary>For the drawing. Parts that are not there yet have usual sizes in it and must be left out.</summary>
+    public ConnectionDesign? Drawn { get; private set; }
+    /// <summary>The connection on screen if all parts are there. Its strength checks count only after Calculate.</summary>
+    public ConnectionDesign? Design => HasParts && Found is { Complete: true } ? Drawn : null;
     /// <summary>The last calculation of the type on screen, or null. Compare UpToDate.</summary>
     public ConnectionDesign? Results { get; private set; }
     private DateTime _calculatedAt;
     private string Stamp => _calculatedAt.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
     /// <summary>The results belong to the sizes on screen.</summary>
-    public bool UpToDate => Design != null && Results != null && Equals(Results.Geometry, Design.Geometry);
+    public bool UpToDate => Design != null && Results != null && Results.Case == Design.Case && Equals(Results.Geometry, Design.Geometry);
     /// <summary>What the program proposed, if the user asked for that.</summary>
     public ConnectionDesign? Proposed { get; private set; }
 
@@ -58,10 +67,11 @@ public sealed class NodeReport
         if (saved != null && cases.Count > 0)
         {
             string changes = saved.Changes(_members);
-            if (saved.Restore(cases, out lost) is { } found)
+            if (saved.Restore(cases, Annex, out lost) is { } found)
             {
                 Cases = cases;
-                Design = found.Case.Verify(found.Geometry, Annex);
+                saved.Convert(found.Parts);
+                Set(found.Parts);
                 Edited = saved.Edited; Restored = true;
                 if (changes != "") { KeepSaved = true; _savedWarnings.Add($"The model changed since this connection was saved: {changes}. The saved sizes are kept. Check them, click Calculate, and click Save to keep them."); }
                 return;
@@ -70,26 +80,101 @@ public sealed class NodeReport
             _savedWarnings.Add($"The saved connection, {saved.Connection}, is not used: {lost}.{(changes == "" ? "" : $" Changes: {changes}.")} It stays in the file until you choose a connection here.");
         }
         Cases = cases;
+        Set(new ConnectionPart[0]);
     }
 
     public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
 
-    /// <summary>Starts this connection type with usual sizes, or with those it had before in this window. Nothing is calculated.</summary>
-    public void Choose(ConnectionCase c)
+    /// <summary>Takes over a list of parts and finds out what connection they make.</summary>
+    private void Set(IReadOnlyList<ConnectionPart> parts)
     {
-        Leave();
-        NotCalculated = "";
-        if (_left.TryGetValue(c, out var was)) (Design, Proposed, Edited, Results) = was;
-        else (Design, Proposed, Edited, Results) = (c.Verify(c.StartSizes(Annex), Annex), null, true, null);
+        Parts = parts;
+        Found = PartList.Recognise(Cases, parts, Annex);
+        Drawn = Found?.Case.Verify(Found.Geometry, Annex);
+        _note = "";
+    }
+    private void Edit(IReadOnlyList<ConnectionPart> parts)
+    {
+        Fem = null;
+        Set(parts);
+        Edited = Design is null || !Equals(Design.Geometry, Proposed?.Geometry);
         Changed();
     }
-    /// <summary>Remembers the sizes of the type on screen, for when the user comes back to it.</summary>
+    private string _note = "";
+
+    // ---- parts
+
+    /// <summary>What can be added, and why the rest cannot.</summary>
+    public IReadOnlyList<AddOption> Options(params PartKind[] kinds) => PartList.Options(Cases, Parts).Where(o => kinds.Contains(o.Slot.Kind)).ToList();
+
+    /// <summary>Adds a part with usual sizes, or with those it had when it was deleted here.</summary>
+    public ConnectionPart Add(PartSlot slot)
+    {
+        var parts = PartList.Add(Cases, Parts, slot, Annex);
+        if (_deleted.TryGetValue((slot.Key, slot.Host), out var was))
+        {
+            parts[parts.Count - 1] = was;
+            var now = PartList.Recognise(Cases, parts, Annex)!;   // sizes that it shares with another part may have changed since
+            parts = PartList.Change(now.Case, parts, now.Case.Slots.First(s => s.Fits(was)).Inputs.ToDictionary(k => k, k => now.Values[k]));
+        }
+        Edit(parts);
+        return Parts.First(slot.Fits);
+    }
+    private readonly Dictionary<(string, string), ConnectionPart> _deleted = new();
+
+    /// <summary>Deletes a part, and the bolts and welds on it.</summary>
+    public void Delete(ConnectionPart part)
+    {
+        if (part.IsMembers) return;
+        var left = PartList.Remove(Cases, Parts, part);
+        foreach (var p in Parts.Except(left)) _deleted[(p.Key, p.Host)] = p;
+        Edit(left);
+    }
+
+    /// <summary>Puts a part higher (−1) or lower (1) in the list. That changes nothing in the connection.</summary>
+    public void Move(ConnectionPart part, int way)
+    {
+        var parts = Parts.ToList();
+        int at = parts.FindIndex(p => p.SamePlace(part)), to = at + way;
+        if (at < 0 || to < 0 || to >= parts.Count || parts[to].IsMembers) return;
+        (parts[at], parts[to]) = (parts[to], parts[at]);
+        Parts = parts;
+        _touched = true;
+    }
+
+    /// <summary>Back to the bare members. The saved connection of this node goes away too.</summary>
+    public void StartAgain()
+    {
+        Leave();
+        Set(new ConnectionPart[0]);
+        _left.Clear(); _deleted.Clear();
+        Changed();
+    }
+
+    /// <summary>
+    /// Puts the standard parts of this connection type on the members. Parts that are there already and belong
+    /// to it stay as they are. A type that was used before in this window comes back with its sizes.
+    /// </summary>
+    public void Choose(ConnectionCase c)
+    {
+        var standard = PartList.Of(c, c.StartSizes(Annex));
+        if (HasParts && Found!.Case == c)
+        {
+            Edit(Parts.Concat(standard.Where(s => !Parts.Any(p => p.SamePlace(s)))).ToList());
+            return;
+        }
+        Leave();
+        if (_left.TryGetValue(c, out var was)) { Set(was.Item1); (Proposed, Edited, Results) = (was.Item2, was.Item3, was.Item4); }
+        else { Set(standard); Edited = true; }
+        Changed();
+    }
+    /// <summary>Remembers the parts of the type on screen, for when the user comes back to it.</summary>
     private void Leave()
     {
-        if (Design != null) _left[Design.Case] = (Design, Proposed, Edited, Results);
-        (Design, Proposed, Results, Fem, Edited) = (null, null, null, null, false);
+        if (HasParts) _left[Found!.Case] = (Parts, Proposed, Edited, Results);
+        (Proposed, Results, Fem, Edited) = (null, null, null, false);
     }
-    private readonly Dictionary<ConnectionCase, (ConnectionDesign?, ConnectionDesign?, bool, ConnectionDesign?)> _left = new();
+    private readonly Dictionary<ConnectionCase, (IReadOnlyList<ConnectionPart>, ConnectionDesign?, bool, ConnectionDesign?)> _left = new();
 
     /// <summary>Runs the checks for the sizes on screen with the forces read from Robot.</summary>
     public void Calculate()
@@ -98,9 +183,18 @@ public sealed class NodeReport
         (Results, _calculatedAt, _touched) = (Design, DateTime.Now, true);
     }
 
-    /// <summary>Sets the lightest sizes that pass. They still have to be calculated.</summary>
-    public void ProposeSizes() { if (Design is { } d) Propose(d.Case); }
-    private void Propose(ConnectionCase c) { Design = Proposed = c.Design(Annex); Edited = false; Fem = null; Changed(); }
+    /// <summary>Gives the parts that are there the lightest sizes that pass. They still have to be calculated.</summary>
+    public void ProposeSizes()
+    {
+        if (!HasParts) return;
+        var c = Found!.Case;
+        Proposed = c.Design(Annex);
+        var best = PartList.Of(c, Proposed.Geometry);
+        Edit(Parts.Select(p => best.FirstOrDefault(b => b.SamePlace(p)) ?? p).ToList());
+        var more = best.Where(b => !b.IsMembers && !Parts.Any(p => p.SamePlace(b))).Select(Found.NameOf).ToList();
+        if (more.Count > 0) _note = $"The proposed sizes count on parts that are not there: {string.Join("; ", more)}. Add them and click Propose sizes again.";
+    }
+    private void Propose(ConnectionCase c) { Proposed = c.Design(Annex); Edit(PartList.Of(c, Proposed.Geometry)); }
 
     /// <summary>
     /// Chooses the type too. One that works comes before one that does not. Of two ways to make a corner,
@@ -115,29 +209,14 @@ public sealed class NodeReport
 
     // ---- Advance Steel templates
 
-    /// <summary>The user picked a template that cannot be calculated here: the text to show instead of results. Nothing is designed or saved then.</summary>
-    public string NotCalculated { get; private set; } = "";
     /// <summary>The connection at this node that a template stands for, or null.</summary>
     public ConnectionCase? CaseFor(Template t) => t.Type is null ? null : Cases.FirstOrDefault(c => c.Type.Name == t.Type);
     public string TemplateAtNode(Template t) => t.Type is null ? "" : Cases.Count == 0 && _refused.Count == 0 ? "no node read"
         : CaseFor(t) != null ? "fits" : "does not fit: " + _refused.Where(r => r.Type == t.Type).Select(r => r.Why).DefaultIfEmpty("other joint").First();
-    /// <summary>Starts the connection that this template stands for. If that is not possible, the window shows why and no results.</summary>
-    public void Choose(Template t)
-    {
-        if (CaseFor(t) is { } c) { if (Design?.Case != c) Choose(c); return; }
-        Leave();
-        NotCalculated = $"NOT CALCULATED: {t.Name}. " + (t.Type is null ? "This program has no calculation for this template yet." : $"It is calculated by {t.Type}, but that does not fit here: {TemplateAtNode(t).Replace("does not fit: ", "")}.")
-            + " Nothing is checked or saved." + (Cases.Count == 0 ? "" : " Choose a type in the list to go back.");
-    }
-
     /// <summary>Takes over the sizes from the ribbon. Results of other sizes are out of date then.</summary>
     public void Change(IReadOnlyDictionary<string, object> values)
     {
-        if (Design is null) return;
-        Fem = null;
-        Design = Design.Case.Verify(Design.Case.Geometry(values), Annex);
-        Edited = !Equals(Design.Geometry, Proposed?.Geometry);
-        Changed();
+        if (Found != null) Edit(PartList.Change(Found.Case, Parts, values));
     }
     /// <summary>The sizes on screen are the user's own, not a proposal of the program.</summary>
     public bool Edited { get; private set; }
@@ -162,9 +241,10 @@ public sealed class NodeReport
     /// <summary>What must be written, or null if the file already has it or must keep what it has.</summary>
     public SavedConnection? ToSave(double femMesh, DateTime now)
     {
-        if (Design is null || Node is null || KeepSaved || (Saved is null && !_touched)) return null;
-        var s = SavedConnection.From(Node.Value, Design, _members, Edited, femMesh, now, Environment.UserName, PluginVersion());
-        if (UpToDate && s.SameSizes(Saved) && string.CompareOrdinal(Saved!.CalculatedText, Stamp) > 0) s.TakeResult(Saved);   // Calculate all was later
+        if (Found is null || Node is null || KeepSaved || (!_touched && Saved is null) || (Saved is null && !HasParts)) return null;
+        var s = SavedConnection.From(Node.Value, Found, Parts, _members, Edited, femMesh, now, Environment.UserName, PluginVersion());
+        if (!Found.Complete) (s.Result, s.Check) = (PartsMissing, Found.Needs);
+        else if (UpToDate && s.SameSizes(Saved) && string.CompareOrdinal(Saved!.CalculatedText, Stamp) > 0) s.TakeResult(Saved);   // Calculate all was later
         else if (UpToDate)
         {
             (s.Result, s.Check) = Outcome(Results!);
@@ -173,15 +253,17 @@ public sealed class NodeReport
         else if (Results is null && s.SameSizes(Saved)) s.TakeResult(Saved!);   // not calculated since it was opened
         return s.SameAs(Saved) ? null : s;
     }
-    public void WasSaved(SavedConnection s) => Saved = s;
+    public void WasSaved(SavedConnection s) => Saved = s.IsEmpty ? null : s;
 
-    public string SavedText() => Saved is null || Design is null ? ""
+    public string SavedText() => Saved is null || !HasParts ? ""
         : $"Saved {When(Saved)}" + (Saved.SavedBy == "" ? "" : " by " + Saved.SavedBy) + ".";
     public static string When(SavedConnection s) => Day(s.SavedText);
     private static string Day(string? saved) => DateTime.TryParse(saved, CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t.ToString("dd-MM-yyyy HH:mm") : saved ?? "";
 
     /// <summary>Before the calculation only what is known without results: the model, and parts that do not fit.</summary>
-    public IEnumerable<string> Warnings => _modelWarnings.Concat(_savedWarnings).Concat(Design?.Case.Warnings ?? new string[0])
+    public IEnumerable<string> Warnings => _modelWarnings.Concat(_savedWarnings).Concat(HasParts ? Found!.Case.Warnings : new string[0])
+        .Concat(HasParts && Found!.Unused.Count > 0 ? new[] { $"Not included in the calculation: {string.Join("; ", Found.Unused.Select(Found.NameOf))}." } : new string[0])
+        .Concat(_note == "" ? new string[0] : new[] { _note })
         .Concat(Design is null ? new string[0] : UpToDate ? Design.Warnings : Design.EarlyWarnings.Concat(DoesNotFit(Design)));
     private static IEnumerable<string> DoesNotFit(ConnectionDesign d)
     {
@@ -275,7 +357,7 @@ public sealed class NodeReport
         !d.Passes ? ("FAILS", d.Detailing.Where(x => !x.Passes).Select(x => x.Name).DefaultIfEmpty(d.Critical?.Name ?? "").First())
         : d.Missing != "" ? ("NOT COMPLETE", d.Missing) : d.MemberWarning != "" ? ("BEAM OVERLOADED", d.MemberWarning) : ("OK", d.Critical?.Name ?? "");
 
-    public const string NoResult = "not calculated";
+    public const string NoResult = "not calculated", PartsMissing = "PARTS MISSING";
     /// <summary>One row for the list of all connections: node, type, result, used, check, calculated, sizes by, saved, sizes.</summary>
     public static string[] ListCells(SavedConnection s) => new[] { s.Node.ToString(), s.Connection, string.IsNullOrEmpty(s.Result) ? NoResult : s.Result!,
         string.IsNullOrEmpty(s.Result) ? "" : s.Used.ToString("P0"), s.Check ?? "", Day(s.CalculatedText), s.Edited ? "user" : "program", When(s), s.Sizes ?? "" };
@@ -284,7 +366,7 @@ public sealed class NodeReport
     public string[] ListCells(int node)
     {
         var cells = Saved is null ? new[] { node.ToString(), "", "", "", "", "", "", "", "" } : ListCells(Saved);
-        if (Design is null || Saved is null || (KeepSaved && !Restored))
+        if (!HasParts || Saved is null || (KeepSaved && !Restored))
             (cells[2], cells[3], cells[4]) = ("CHECK NODE", "", Warnings.Concat(new[] { JointText() }).Where(x => x != "").DefaultIfEmpty("").First().Replace(Environment.NewLine, " "));
         else if (KeepSaved) (cells[2], cells[4]) = ("MODEL CHANGED", _savedWarnings[0]);
         return cells;
@@ -295,20 +377,21 @@ public sealed class NodeReport
     /// <summary>One or two lines saying what connection this is. Before a type is chosen: the members.</summary>
     public string JointText()
     {
-        if (Design != null) return Design.Case.Title + ". " + Design.Case.Describe();
+        if (HasParts) return Found!.Case.Title + ". " + Found.Case.Describe();
         if (Cases.Count > 0) return "Members: " + string.Join("; ", _members.GroupBy(m => m.Bar).Select(g => $"{(Math.Abs(g.First().Dz) > 0.9 ? "column" : "beam")} {g.Key}, {g.First().Section.Name}, {g.First().Material}")) + ".";
-        return _refused.Count == 0 || NotCalculated != "" ? "" : "No connection type fits this joint yet." + Environment.NewLine
+        return _refused.Count == 0 ? "" : "No connection type fits this joint yet." + Environment.NewLine
             + string.Join(Environment.NewLine, _refused.Select(r => $"{r.Type}: {r.Why}."));
     }
 
     /// <summary>What to do next, or the result.</summary>
     public string DesignText()
     {
-        if (Design is null)
-            return NotCalculated != "" ? NotCalculated : Cases.Count == 0 ? ""
-                : $"Choose a connection in the list, or a template. These fit here: {string.Join(", ", Cases.Select(c => c.Name))}.";
+        if (Cases.Count == 0) return "";
+        if (!HasParts) return "These are the bare members. Click Add plate to start. Then add bolts, welds and what else is needed, and click Calculate." + Environment.NewLine
+            + $"Or choose a ready connection in the list or a template. These fit here: {string.Join(", ", Cases.Select(c => c.Name))}.";
+        if (Design is null) return $"PARTS MISSING. {Found!.Needs}." + Environment.NewLine + "Add them with the buttons at the top, or double-click them in the list of parts. Then click Calculate.";
         string sizes = Environment.NewLine + (Edited ? "Sizes: " : "Proposed sizes: ") + Design.Geometry.Describe() + ".";
-        if (Results is null) return "NOT CALCULATED YET. Set the plates, bolts and welds, then click Calculate." + sizes + LastResult();
+        if (Results is null) return "NOT CALCULATED YET. All parts are there. Set their sizes, then click Calculate." + sizes + LastResult();
         if (!UpToDate) return "OUT OF DATE. The sizes changed after the calculation. Click Calculate again." + sizes;
         var c = Design.Critical;
         var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x)).OrderByDescending(x => x.Utilization)).Where(x => !x.Passes).Select(x => x.Name).ToList();
@@ -320,7 +403,7 @@ public sealed class NodeReport
     }
 
     /// <summary>The result that was saved with exactly these sizes.</summary>
-    private string LastResult() => Saved is null || string.IsNullOrEmpty(Saved.Result) || !SavedConnection.From(Saved.Node, Design!, _members, Edited, 0, DateTime.Now, "", "").SameSizes(Saved) ? ""
+    private string LastResult() => Saved is null || string.IsNullOrEmpty(Saved.Result) || Saved.Result == PartsMissing || !SavedConnection.From(Saved.Node, Found!, Parts, _members, Edited, 0, DateTime.Now, "", "").SameSizes(Saved) ? ""
         : Environment.NewLine + $"Last calculated {Day(Saved.CalculatedText)}: {Saved.Result}, {Saved.Used:P0}. The forces in Robot can be different now.";
 
     /// <summary>All checks of the last calculation as text cells: name, utilization, result, Ed, Rd, unit, combination, clause, calculation.</summary>

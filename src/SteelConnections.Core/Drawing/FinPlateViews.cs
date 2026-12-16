@@ -22,7 +22,7 @@ public static class FinPlateViews
         ("Bolt group", Part.Bolts), ("Bearing, fin plate", Part.Plate), ("Bearing, secondary", Part.Secondary),
         ("Fin plate to primary", Part.Weld), ("Extended plate", Part.Weld), ("Fin plate", Part.Plate), ("Secondary", Part.Secondary), ("Primary", Part.Primary),
     };
-    private static Part Failing(FinPlateDesign d) => d.Detailing.Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
+    private static Part Failing(FinPlateDesign d) => FailedParts.Fit(d.Detailing).Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
 
     /// <summary>Where the beam that ends here starts.</summary>
@@ -55,13 +55,16 @@ public static class FinPlateViews
 
         // An extended plate fills the space between the flanges and goes on past their tips.
         double o = g.PrimaryOutstand, high = -p.Tf, deep = -p.H + p.Tf;
+        v.Part = "plate:fin";
         v.Poly(Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate), g.Extended
             ? new Pt[] { new(0, deep), new(o, deep), new(o, low), new(g.PlateWidth, low), new(g.PlateWidth, top), new(o, top), new(o, high), new(0, high) }
             : new Pt[] { new(0, low), new(g.PlateWidth, low), new(g.PlateWidth, top), new(0, top) });
         v.Line(end, Math.Max(low, under), end, Math.Min(top, upper), Stroke.Hidden);   // beam end behind the plate
+        v.Part = "weld:fin";
         v.Rect(0, g.Extended ? deep : low, leg, g.Extended ? high : top, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
         if (g.Extended)
             foreach (double z in new[] { high - leg, deep }) v.Rect(leg, z, o, z + leg, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
+        v.Part = "bolts:fin";
         foreach (double z in Bolts(g))
         {
             double r = g.Bolt.D0;
@@ -72,23 +75,37 @@ public static class FinPlateViews
         }
 
         double left = mid - p.B / 2, bottom = Math.Min(lift - p.H, -s.H), first = Bolts(g).First(), last = Bolts(g).Last();
+        v.Part = "bolts:fin";
         v.DimV(first, 0, left - 1.5 * t, left, $"{g.FirstBoltFromTop:0.#}");
         if (g.Rows > 1) v.DimV(last, first, left - 1.5 * t, left, g.Rows > 2 ? $"{g.Rows - 1}×{g.P1:0.#}" : $"{g.P1:0.#}");
+        v.Part = "plate:fin";
         v.DimV(low, top, left - 4 * t, left, $"{g.Hp:0.#}");
+        v.Part = "bolts:fin";
         v.DimH(0, g.Z, bottom - 2 * t, bottom, $"{g.Z:0.#}");
+        v.Part = "plate:fin";
         v.DimH(g.Z, g.PlateWidth, bottom - 2 * t, bottom, $"{g.E2Plate:0.#}");
+        v.Part = g.NotchTop > 0 ? "cut:top" : "cut:bottom";
         if (g.NotchTop > 0 || g.NotchBottom > 0) v.DimH(end, notch, lift + 1.5 * t, lift, $"{g.NotchLength:0.#}");
+        v.Part = null;
         if (lift > 0) v.DimV(0, lift, left - 4 * t, left, $"{lift:0.#}");
+        v.Part = "cut:top";
         if (g.NotchTop > 0) v.DimV(upper, 0, far + 1.5 * t, far, $"{g.NotchTop:0.#}");
+        v.Part = null;
         v.DimV(under, upper, far + 1.5 * t, far, $"{upper - under:0.#}");
+        v.Part = "cut:bottom";
         if (g.NotchBottom > 0) v.DimV(-s.H, under, far + 1.5 * t, far, $"{g.NotchBottom:0.#}");
 
+        v.Part = null;
         double tx = far + 3.5 * t, step = 1.8 * t, ty = -t;
         void Note(double x, double z, string text, Part part) { v.Leader(x, z, tx, ty, text, bad.HasFlag(part)); ty -= step; }
         Note(far - 10, -s.Tf / 2, s.Name, Part.Secondary);
+        v.Part = "plate:fin";
         Note(g.PlateWidth - 4, top - 6, $"{g.Hp:0.#}×{g.PlateWidth:0.#}×{g.Tp:0.#} {g.PlateSteel}", Part.Plate);
+        v.Part = "bolts:fin";
         Note(g.Z, first, $"{g.Rows} × {g.Bolt} {g.BoltGrade}", Part.Bolts);
+        v.Part = "weld:fin";
         Note(leg / 2, (top + low) / 2, $"a = {g.WeldThroat:0.#} both sides", Part.Weld);
+        v.Part = null;
         ty = Math.Min(ty, lift - p.H + p.Tf / 2);
         Note(mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, Part.Primary);
         return v.Build("Side view of the beam that ends here");
@@ -106,22 +123,32 @@ public static class FinPlateViews
         foreach (int k in new[] { -1, 1 }) v.Line(flange, k * s.B / 2, far, k * s.B / 2, Stroke.Hidden);
         v.Line(flange, -s.B / 2, flange, s.B / 2, Stroke.Hidden);
         v.Rect(end, -web, far, web, Tone.Beam, Ink(bad, Part.Secondary));
+        v.Part = "plate:fin";
         v.Rect(0, plate, g.PlateWidth, -web, Fill(bad, Part.Plate, Tone.Plate), Ink(bad, Part.Plate));
+        v.Part = "weld:fin";
         foreach (var (y, k) in new[] { (-web, 1), (plate, -1) })
             v.Poly(Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld), new(0, y), new(leg, y), new(0, y + k * leg));
         var (tone, ink, db, w) = (Fill(bad, Part.Bolts, Tone.Bolt), Ink(bad, Part.Bolts), g.Bolt.D, g.Bolt.Dm / 2);
+        v.Part = "bolts:fin";
         v.Rect(g.Z - db / 2, plate - 1.1 * db, g.Z + db / 2, web + 0.65 * db, tone, ink);
         v.Rect(g.Z - w, plate - 0.8 * db, g.Z + w, plate, tone, ink);
         v.Rect(g.Z - w, web, g.Z + w, web + 0.65 * db, tone, ink);
         v.Line(g.Z, plate - 1.1 * db - 10, g.Z, web + 0.65 * db + 10, Stroke.Centre);
 
+        v.Part = null;
         v.DimH(0, end, -half - 2 * t, -half, $"{end:0.#}");
+        v.Part = "bolts:fin";
         v.DimH(end, g.Z, -half - 2 * t, -half, $"{g.E2Beam:0.#}");
+        v.Part = "plate:fin";
         v.DimH(g.Z, g.PlateWidth, -half - 2 * t, -half, $"{g.E2Plate:0.#}");
         double tx = far + 1.5 * t;
+        v.Part = null;
         v.Leader(far - 10, 0, tx, 0, $"{s.Name}, tw = {s.Tw:0.#}", bad.HasFlag(Part.Secondary));
+        v.Part = "plate:fin";
         v.Leader(g.PlateWidth - 6, plate + g.Tp / 2, tx, -2 * t, $"t = {g.Tp:0.#} {g.PlateSteel}", bad.HasFlag(Part.Plate));
+        v.Part = "bolts:fin";
         v.Leader(g.Z, plate - 0.4 * db, tx, -4 * t, $"{g.Rows} × {g.Bolt} {g.BoltGrade}", bad.HasFlag(Part.Bolts));
+        v.Part = null;
         v.Leader(-p.Tw / 2, half - 12, tx, half - 12, $"{p.Name}, tw = {p.Tw:0.#}", bad.HasFlag(Part.Primary));
         return v.Build("Section from above, at the bolts");
     }
@@ -146,11 +173,14 @@ public static class FinPlateViews
         scene.Box(g.NotchBottom > 0 ? notch : end, far, -s.B / 2, s.B / 2, -s.H, -s.H + s.Tf, Tone.Beam);
 
         scene.Bias = scene.EyeY < 0 ? 6 : -6;   // the plate lies against the web
+        scene.Part = "plate:fin";
         scene.Box(g.PrimaryOutstand, g.PlateWidth, plate, -web, low, top, Fill(bad, Part.Plate, Tone.Plate));
         if (g.Extended) scene.Box(0, g.PrimaryOutstand, plate, -web, -p.H + p.Tf, -p.Tf, Fill(bad, Part.Plate, Tone.Plate));
         scene.Bias = scene.EyeY < 0 ? 10 : 0;
+        scene.Part = "weld:fin";
         scene.Box(0, leg, plate - leg, plate, g.Extended ? -p.H + p.Tf : low, g.Extended ? -p.Tf : top, Fill(bad, Part.Weld, Tone.Weld));
         var tone = Fill(bad, Part.Bolts, Tone.Bolt);
+        scene.Part = "bolts:fin";
         foreach (double z in Bolts(g))
         {
             scene.Bias = scene.EyeY < 0 ? 10 : -10;

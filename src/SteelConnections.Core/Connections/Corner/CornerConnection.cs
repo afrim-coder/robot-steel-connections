@@ -7,6 +7,7 @@ using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Drawing;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Reporting;
+using SteelConnections.Core.Parts;
 
 namespace SteelConnections.Core.Connections.Corner;
 
@@ -88,6 +89,9 @@ public sealed class CornerCase : ConnectionCase
         var g = (CornerGeometry)geometry;
         return new CornerResult(this, CapPlateDesigner.Verify(Cap.Input.Members, g.Cap, Cap.Input.Forces, na), HeaderPlateDesigner.Verify(Header.Members, g.Header, Header.EndForces, na));
     }
+
+    protected override IReadOnlyList<PartSlot> MakeSlots() => Cap.PlateSlots("cap", "").Concat(Cap.BeamSlots().Where(s => !s.IsMembers)).Concat(Header.HeaderSlots(Own))
+        .Append(new PartSlot(PartSlot.Members, "", "Members", "end", Own + "drop")).ToList();
 
     public override IReadOnlyList<InputField> Fields(IConnectionGeometry geometry)
     {

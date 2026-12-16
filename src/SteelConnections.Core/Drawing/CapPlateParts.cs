@@ -35,6 +35,6 @@ public static class CapPlateParts
 
     /// <summary>Failing parts. The beam's own member check is left out: it has its own warning.</summary>
     public static CapPlatePart Failing(CapPlateDesign d) =>
-        d.Detailing.Concat(FailedParts.Strength(d.Outcome.Governing).Where(c => !CapPlateDesign.IsMemberCheck(c)))
+        FailedParts.Fit(d.Detailing).Concat(FailedParts.Strength(d.Outcome.Governing).Where(c => !CapPlateDesign.IsMemberCheck(c)))
             .Where(c => !c.Passes).Aggregate(CapPlatePart.None, (all, c) => all | For(c.Name));
 }

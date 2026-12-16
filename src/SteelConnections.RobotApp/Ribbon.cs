@@ -176,6 +176,42 @@ internal static class Icons
         using var r = new Pen(Red, 2.5f);
         g.DrawEllipse(r, 10, 5, 12, 12);
     });
+    public static Bitmap Plate => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var b = new SolidBrush(Color.FromArgb(250, 214, 140));
+        var plate = new[] { new Point(4, 20), new Point(20, 24), new Point(28, 12), new Point(12, 8) };
+        g.FillPolygon(b, plate); g.DrawPolygon(p, plate);
+        g.DrawLines(p, new[] { new Point(4, 20), new Point(4, 24), new Point(20, 28), new Point(28, 16), new Point(28, 12) }); g.DrawLine(p, 20, 24, 20, 28);
+    });
+    public static Bitmap Bolt => Draw(g =>
+    {
+        using var b = new SolidBrush(Color.FromArgb(95, 105, 120));
+        g.FillRectangle(b, 8, 4, 16, 7); g.FillRectangle(b, 12, 11, 8, 18); g.FillRectangle(b, 9, 19, 14, 6);
+    });
+    public static Bitmap Weld => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var steel = new SolidBrush(Color.FromArgb(196, 212, 230)); using var b = new SolidBrush(Color.FromArgb(235, 130, 40));
+        g.FillRectangle(steel, 3, 22, 26, 6); g.DrawRectangle(p, 3, 22, 26, 6); g.FillRectangle(steel, 12, 4, 6, 18); g.DrawRectangle(p, 12, 4, 6, 18);
+        g.FillPolygon(b, new[] { new Point(18, 13), new Point(18, 22), new Point(27, 22) }); g.FillPolygon(b, new[] { new Point(12, 13), new Point(12, 22), new Point(3, 22) });
+    });
+    public static Bitmap Stiffener => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var steel = new SolidBrush(Color.FromArgb(196, 212, 230)); using var b = new SolidBrush(Color.FromArgb(150, 200, 160));
+        foreach (int y in new[] { 4, 24 }) { g.FillRectangle(steel, 3, y, 26, 4); g.DrawRectangle(p, 3, y, 26, 4); }
+        g.FillRectangle(b, 12, 8, 8, 16); g.DrawRectangle(p, 12, 8, 8, 16);
+    });
+    public static Bitmap Cut => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var steel = new SolidBrush(Color.FromArgb(196, 212, 230)); using var r = new Pen(Red, 1.8f) { DashStyle = DashStyle.Dash };
+        var beam = new[] { new Point(3, 14), new Point(14, 14), new Point(14, 6), new Point(29, 6), new Point(29, 28), new Point(3, 28) };
+        g.FillPolygon(steel, beam); g.DrawPolygon(p, beam);
+        g.DrawRectangle(r, 3, 6, 11, 8);
+    });
+    public static Bitmap Bare => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var steel = new SolidBrush(Color.FromArgb(196, 212, 230));
+        g.FillRectangle(steel, 3, 5, 26, 9); g.DrawRectangle(p, 3, 5, 26, 9); g.FillRectangle(steel, 12, 17, 8, 13); g.DrawRectangle(p, 12, 17, 8, 13);
+    });
     public static Bitmap Reset => Draw(g =>
     {
         using var p = new Pen(Blue, 3) { CustomEndCap = new AdjustableArrowCap(3, 3) };

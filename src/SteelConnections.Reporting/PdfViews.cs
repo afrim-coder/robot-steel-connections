@@ -12,7 +12,7 @@ internal static class PdfViews
 {
     private static readonly Dictionary<Tone, (int R, int G, int B)> Fills = new()
     {
-        [Tone.Beam] = (196, 212, 230), [Tone.Plate] = (250, 214, 140), [Tone.Column] = (190, 200, 190), [Tone.Stiffener] = (150, 200, 160),
+        [Tone.Paper] = (255, 255, 255), [Tone.Beam] = (196, 212, 230), [Tone.Plate] = (250, 214, 140), [Tone.Column] = (190, 200, 190), [Tone.Stiffener] = (150, 200, 160),
         [Tone.Bolt] = (95, 105, 120), [Tone.Weld] = (235, 130, 40), [Tone.Concrete] = (222, 222, 218), [Tone.Grout] = (198, 192, 180), [Tone.Fail] = (235, 75, 65),
     };
 

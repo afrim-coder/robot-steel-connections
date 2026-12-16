@@ -4,6 +4,7 @@ using System.Linq;
 using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Drawing;
+using SteelConnections.Core.Parts;
 using SteelConnections.Core.Saving;
 using Xunit;
 
@@ -50,7 +51,7 @@ public class StartSizesTests
     {
         var joint = ConnectionTypeTests.Node22();
         var c = ConnectionTypes.All.Select(t => t.TryCreate(joint, out _)).OfType<ConnectionCase>().First();
-        SavedConnection Save(ConnectionDesign d) => SavedConnection.From(joint.Node, d, joint.Members, true, 12, new DateTime(2026, 12, 16), "t", "1");
+        SavedConnection Save(ConnectionDesign d) => SavedConnection.From(joint.Node, PartList.In(c, PartList.Of(c, d.Geometry), Nl), PartList.Of(c, d.Geometry), joint.Members, true, 12, new DateTime(2026, 12, 16), "t", "1");
         var (a, b) = (Save(c.Verify(c.StartSizes(Nl), Nl)), Save(c.Design(Nl)));
         Assert.Null(a.Result);
         (a.Result, a.Used, a.Check, a.CalculatedText) = ("FAILS", 1.2, "x", "2026-12-16T10:00:00");
