@@ -76,7 +76,9 @@ public sealed class PlatformTCase : BeamIntoBeamCase
     protected override string ForceNote => "The Platform T is designed for V. N is only checked in the weld of the end plate. M is at the middle of the beam that runs on. It is designed for if the connection is a moment connection.";
     protected override string NotDesignedFor => "V sideways is not designed for.";
     protected override bool FixityFollowsSizes => true;
-    internal string? BarEnd(bool moment) => Fixity(!moment)?.Replace(", or choose a moment connection.", ", or tick Moment connection under Members.");
+    internal string? BarEnd(PlatformTGeometry g) => g.MomentConnection || Joint.Secondary.Released ? Fixity(!g.MomentConnection)
+        : $"Robot models the end of {End} as rigid: {M(EndForces.Max(f => Math.Abs(f.M)))} kNm at the middle of {On}, which is {M(EndForces.Max(f => g.BoltMoment(Primary, f.M, f.V)))} kNm at the bolts. This connection is now a hinge and does not carry that. "
+            + "Click Members in the list of parts and tick Moment connection, or release the bar end in Robot and calculate again.";
     public override IReadOnlyList<string> Warnings => base.Warnings.Concat(EndForces.Where(f => f.N > SmallTension * Math.Abs(f.V))
         .Select(f => $"{f.CaseName}: the beam pulls with {K(f.N)} kN. Bolts, plate and T are not checked for that.")).ToList();
 
@@ -252,7 +254,7 @@ public sealed class PlatformTResult : ConnectionDesign
         get
         {
             var (t, m, joint, list) = (Sizes.Geometry, Design.Members, _case.Joint, new List<string>());
-            if (_case.BarEnd(t.MomentConnection) is { } end) list.Add(end);
+            if (_case.BarEnd(t) is { } end) list.Add(end);
             string Reach(ISection beam) => $"Its top and bottom must be at most {beam.Tf - PlatformTSizes.Overlap:0.#} mm inside the top and bottom of that beam.";
             if (Sizes.FlangeWeld > 0 && !t.EndPlateWeldedToSecondaryFlanges) list.Add($"The end plate is not welded to the flanges of beam {joint.Secondary.Bar}. {Reach(m.Secondary)}");
             if (Sizes.AtTips && Sizes.TipWeld > 0 && !t.TFlangeWeldedToPrimaryFlanges) list.Add($"The flange of the T is not welded to the flanges of beam {joint.Primary.Bar}. {Reach(m.Primary)}");

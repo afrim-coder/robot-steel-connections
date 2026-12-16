@@ -94,7 +94,7 @@ public class PlatformTConnectionTests
     public void As_a_moment_connection_the_bolts_get_the_moment_of_the_shear_too()
     {
         var hinge = Design("Platform T", 93);
-        Assert.Contains(hinge.EarlyWarnings, w => w.Contains("as rigid"));   // and the connection is a hinge
+        Assert.Contains(hinge.EarlyWarnings, w => w.Contains("as rigid: 0.0 kNm at the middle of beam 18, which is 10.2 kNm at the bolts"));   // and the connection is a hinge
         Assert.DoesNotContain(hinge.Governing, c => c.Name.StartsWith("Moment resistance"));
         var v = hinge.Case.Fields(hinge.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(false, v["moment"]);
