@@ -203,7 +203,7 @@ public static class EndPlateChecks
         double mpl = b.WplY * fyb / na.GammaM0;
         string strength = mjRd >= mpl ? "full strength" : mjRd <= 0.25 * mpl ? "nominally pinned (strength)" : "partial strength";
 
-        string notes = $"z = {zeq:0} mm, β = {beta:0.##}, kwc = {kwc:0.##}, ρ = {rho:0.###}" + (rhoV > 0 ? $", Mc,Rd reduced for shear (ρV = {rhoV:0.###})" : "") + ". Compression limit {fcLimit / 1e3:0.0} kN ({fcWhy}).";
+        string notes = $"z = {zeq:0} mm, β = {beta:0.##}, kwc = {kwc:0.##}, ρ = {rho:0.###}" + (rhoV > 0 ? $", Mc,Rd reduced for shear (ρV = {rhoV:0.###})" : "") + $". Compression limit {fcLimit / 1e3:0.0} kN ({fcWhy}).";
         return new EndPlateCapacity(mjRd, zeq, rowRes, vwp, fcwc, fcfb, beta, sj, $"{cls}, {strength}", notes);
     }
 
