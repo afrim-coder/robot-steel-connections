@@ -99,6 +99,9 @@ public abstract class ConnectionCase
     /// <summary>Changes inputs so that members without parts look as they are in the model. There says which parts are there.</summary>
     internal virtual void Bare(IDictionary<string, object> values, Func<string, bool> there) { }
 
+    /// <summary>Parts that an earlier version saved, as this version knows them.</summary>
+    internal virtual List<ConnectionPart> Upgrade(List<ConnectionPart> parts) => parts;
+
     protected static string K(double n) => (n / 1e3).ToString("0.0");
     protected static string M(double nmm) => (nmm / 1e6).ToString("0.0");
 }

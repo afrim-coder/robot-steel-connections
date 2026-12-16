@@ -20,7 +20,7 @@ public static class HeaderPlateViews
         ("Detailing: plate", Part.Plate), ("Detailing: ductility", Part.Plate), ("Detailing: top notch", Part.Secondary), ("Detailing: bottom notch", Part.Secondary),
         ("Detailing: notch", Part.Secondary), ("Detailing: e", Part.Plate | Part.Bolts), ("Detailing: ", Part.Bolts),
         ("Bolt group", Part.Bolts), ("Bearing on the end plate", Part.Plate), ("Bearing on the primary", Part.Primary), ("End plate", Part.Plate),
-        ("Secondary web to end plate", Part.Weld), ("Secondary", Part.Secondary), ("Notched secondary", Part.Secondary), ("Notch stiffener", Part.Secondary), ("Primary", Part.Primary),
+        ("Secondary web to end plate", Part.Weld), ("Beam flanges to end plate", Part.Weld), ("Detailing: room for the beam flange welds", Part.Weld), ("Detailing: beam flange welds", Part.Weld), ("Secondary", Part.Secondary), ("Notched secondary", Part.Secondary), ("Notch stiffener", Part.Secondary), ("Primary", Part.Primary),
     };
     private static Part Failing(HeaderPlateDesign d) => FailedParts.Fit(d.Detailing).Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());

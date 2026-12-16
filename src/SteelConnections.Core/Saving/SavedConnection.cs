@@ -74,7 +74,7 @@ public sealed class SavedConnection
     private static List<SavedPart> Of(IEnumerable<ConnectionPart> parts) => parts.Select(p => new SavedPart { Part = p.Key, On = p.Host, Values = p.Values.ToDictionary(v => v.Key, v => v.Value) }).ToList();
 
     /// <summary>Writes the sizes of a schema 1 file as parts, to compare with. The file itself changes when the user changes something.</summary>
-    public void Convert(IEnumerable<ConnectionPart> parts) { if (Values != null) (Values, Parts) = (null, Of(parts)); }
+    public void Convert(IEnumerable<ConnectionPart> parts) { (Values, Parts) = (null, Of(parts)); }
 
     /// <summary>The bars of a joint, each once.</summary>
     public static List<SavedBar> BarsOf(IEnumerable<JointMember> members) =>
@@ -105,6 +105,7 @@ public sealed class SavedConnection
             reason = "";
             static Dictionary<string, object> Read(Dictionary<string, object> values) => values.ToDictionary(v => v.Key, v => Plain(v.Value));
             var parts = Values is { Count: > 0 } ? PartList.Of(found, found.Geometry(Read(Values))) : (Parts ?? new()).Select(p => new ConnectionPart(p.Part, p.On, Read(p.Values))).ToList();
+            parts = found.Upgrade(parts);
             _ = PartList.In(found, parts, na).Geometry;   // throws if a value cannot be used
             return (found, parts);
         }

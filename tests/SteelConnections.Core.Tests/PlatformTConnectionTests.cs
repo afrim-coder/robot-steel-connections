@@ -5,6 +5,8 @@ using SteelConnections.Core.Connections.Cleat;
 using SteelConnections.Core.Connections.PlatformT;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
+using SteelConnections.Core.Parts;
+using SteelConnections.Core.Saving;
 using Xunit;
 
 namespace SteelConnections.Core.Tests;
@@ -37,7 +39,7 @@ public class PlatformTConnectionTests
     {
         var d = Design("Platform T", 40);
         var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
-        (v["hp"], v["top"]) = (120.0, 35.0);
+        (v["hp"], v["ptop"], v["th"], v["tt"]) = (120.0, 35.0, 120.0, 35.0);
         var lower = ((PlatformTSizes)d.Case.Geometry(v)).Geometry;
         Assert.Equal((120.0, 170.0), (lower.EndPlate.Hp, lower.StemH));   // the stem goes on up to the flanges
         Assert.Equal(lower.EndPlate.E1 * 2 + lower.EndPlate.P1, lower.EndPlate.Hp);
@@ -47,6 +49,58 @@ public class PlatformTConnectionTests
         Assert.Equal((110.0, false), (g.StemH, g.StemWeldedToFlanges));
         v["hp"] = 250.0;
         Assert.Contains(d.Case.Verify(d.Case.Geometry(v), Nl).Detailing, c => !c.Passes && c.Name.Contains("within the beam depth"));
+    }
+
+    [Fact]
+    public void The_flange_of_the_T_has_its_own_size()
+    {
+        var d = Design("Platform T", 93);
+        var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        (v["th"], v["tb"], v["tt"]) = (130.0, 140.0, 30.0);
+        var s = (PlatformTSizes)d.Case.Geometry(v);
+        Assert.Equal((190.0, 115.0, 130.0, 140.0, 30.0), (s.Geometry.EndPlate.Hp, s.Geometry.EndPlate.Bp, s.Geometry.TH, s.Geometry.TB, s.FlangeTop));
+        double Of(ConnectionDesign x, string name) => x.Governing.First(c => c.Name.StartsWith(name)).Rd;
+        var other = d.Case.Verify(s, Nl);
+        Assert.Equal(Of(d, "T flange, shear") * 130 / 190, Of(other, "T flange, shear"), 3);
+        Assert.Equal(Of(d, "End plate, gross"), Of(other, "End plate, gross"));
+        Assert.Equal(d.Governing.Select(c => c.Name).OrderBy(n => n), other.Governing.Select(c => c.Name).OrderBy(n => n));
+        (v["th"], v["tb"], v["tt"]) = (80.0, 70.0, 55.0);   // the bolts are too close to its edges
+        Assert.Equal(3, d.Case.Verify(d.Case.Geometry(v), Nl).Detailing.Count(c => !c.Passes && c.Name.StartsWith("Detailing: T flange e")));
+    }
+
+    [Fact]
+    public void The_end_plate_is_welded_to_the_flanges_if_it_covers_them()
+    {
+        var d = Design("Platform T", 93);
+        var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        Assert.Equal(d.Geometry, d.Case.Geometry(v));
+        Assert.True(((PlatformTSizes)d.Geometry).Geometry.EndPlateWeldedToSecondaryFlanges);
+        (v["hp"], v["ptop"]) = (150.0, 20.0);
+        var lower = (PlatformTSizes)d.Case.Geometry(v);
+        Assert.False(lower.Geometry.EndPlateWeldedToSecondaryFlanges);
+        Assert.True(d.Case.Verify(lower, Nl).Passes);
+        Assert.Equal(v["afl"], d.Case.Fields(lower).Single(f => f.Key == "afl").Value);   // and it comes back with a higher plate
+    }
+
+    [Fact]
+    public void A_connection_saved_with_the_T_as_one_part_still_opens()
+    {
+        var c = Design("Platform T", 40).Case;
+        static SavedConnection Saved(ConnectionCase c, System.Collections.Generic.List<ConnectionPart> parts) => new()
+            { Connection = c.Name, Title = c.Title, Parts = parts.Select(p => new SavedPart { Part = p.Key, On = p.Host, Values = p.Values.ToDictionary(v => v.Key, v => v.Value) }).ToList() };
+        var parts = PartList.Of(c, c.StartSizes(Nl));
+        static System.Collections.Generic.KeyValuePair<string, object> V(string key, object value) => new(key, value);
+        var old = parts.Where(p => p.Key != "plate:teeflange").Select(p => p.Key switch
+        {
+            "plate:tee" => p.With(new[] { V("tf", 14.0), V("af", 7.0) }),
+            "plate:header" => new ConnectionPart(p.Key, p.Host, new[] { V("tp", 8.0), V("bp", 150.0), V("steel", "S355"), V("top", 10.0), V("hp", 170.0) }.ToDictionary(v => v.Key, v => v.Value)),
+            _ => p,
+        }).ToList();
+        var now = PartList.In(c, Saved(c, old).Restore(new[] { c }, Nl, out _)!.Value.Parts, Nl);
+        Assert.True(now.Complete);
+        var (g, s) = (((PlatformTSizes)now.Geometry).Geometry, (PlatformTSizes)now.Geometry);
+        Assert.Equal((170.0, 150.0, 10.0), (g.EndPlate.Hp, g.EndPlate.Bp, g.EndPlate.PlateTopFromBeamTop));
+        Assert.Equal((170.0, 150.0, 10.0, 14.0, 7.0), (g.TH, g.TB, s.FlangeTop, g.TFlange, g.FlangeToStemWeldThroat));
     }
 
     [Fact]

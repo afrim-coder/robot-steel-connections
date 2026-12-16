@@ -31,4 +31,19 @@ public class PlatformTTests
         var heavy = PlatformTDesigner.Verify(Mem, d.Geometry, new[] { new HeaderPlateForces("ULS", 600e3) }, NationalAnnex.Netherlands);
         Assert.False(heavy.Outcome.AllPass);
     }
+
+    [Fact]
+    public void Full_depth_end_plate_is_welded_to_the_beam_flanges_and_the_T_flange_has_its_own_size()
+    {
+        var d = PlatformTDesigner.Design(Mem, new[] { new HeaderPlateForces("ULS", 50e3) }, NationalAnnex.Netherlands);
+        Assert.True(d.Geometry.SecondaryFlangeWeldThroat > 0);
+        Assert.Contains(d.Outcome.Governing, c => c.Name.StartsWith("Beam flanges to end plate welds"));
+        // a T flange shorter than the end plate, still holding the bolts
+        var ep = d.Geometry.EndPlate;
+        double th = (ep.Rows - 1) * ep.P1 + 2 * Math.Ceiling(1.5 * ep.Bolt.D0);
+        var g = d.Geometry with { TFlangeHeight = th, StemWeldedToFlanges = d.Geometry.StemWeldedToFlanges };
+        var v = PlatformTDesigner.Verify(Mem, g, new[] { new HeaderPlateForces("ULS", 50e3) }, NationalAnnex.Netherlands);
+        Assert.True(v.Detailing.Where(x => x.Name.StartsWith("Detailing: T flange")).All(x => x.Passes));
+        Assert.Equal(th, g.TH);
+    }
 }
