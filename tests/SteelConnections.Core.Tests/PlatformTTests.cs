@@ -25,7 +25,7 @@ public class PlatformTTests
     [Fact]
     public void Moderate_shear_passes_and_heavy_shear_fails()
     {
-        var d = PlatformTDesigner.Design(Mem, new[] { new HeaderPlateForces("ULS", 60e3) }, NationalAnnex.Netherlands);
+        var d = PlatformTDesigner.Design(Mem, new[] { new HeaderPlateForces("ULS", 50e3) }, NationalAnnex.Netherlands);
         Assert.True(d.Passes || d.Outcome.Governing.Where(x => !x.Passes).All(PlatformTDesigner.IsMemberCheck),
             string.Join("\n", d.Detailing.Concat(d.Outcome.Governing).Where(x => !x.Passes).Select(x => x.Name)));
         var heavy = PlatformTDesigner.Verify(Mem, d.Geometry, new[] { new HeaderPlateForces("ULS", 600e3) }, NationalAnnex.Netherlands);

@@ -83,7 +83,21 @@ public static class PlatformTChecks
     public static IEnumerable<CheckResult> Run(PlatformTMembers mem, PlatformTGeometry g, HeaderPlateForces f, NationalAnnex na)
     {
         var pri = mem.Primary;
-        foreach (var c in HeaderPlateChecks.Run(AsHeader(mem, g), g.EndPlate, f, na)) yield return Relabel(c);
+        foreach (var c in HeaderPlateChecks.Run(AsHeader(mem, g), g.EndPlate, f, na))
+        {
+            if (c.Name.StartsWith("Bearing on the primary web")) continue;   // the T flange has free edges: checked below
+            yield return Relabel(c);
+        }
+        {
+            // Bearing on the T flange: same size and bolt layout as the end plate, so the same end and edge distances
+            var ep = g.EndPlate;
+            var bolt = new Bolts.BoltResistance(ep.Bolt, ep.BoltGrade, na);
+            var pos = new Bolts.BoltPosition(true, true, ep.E1, ep.E2, ep.Rows > 1 ? ep.P1 : 0, ep.P3);
+            double fb = bolt.Bearing(0, g.TFlange, g.TSteel.Fu(g.TFlange), pos).Rd;
+            int nb = 2 * ep.Rows;
+            yield return new CheckResult("Bearing on the T flange", "EN 1993-1-8 Table 3.4",
+                "VRd = n · Fb,Rd (end bolt values, edges as the end plate)", $"{nb} · {fb / 1e3:0.0} kN", Math.Abs(f.V), nb * fb, "N");
+        }
 
         double v = Math.Abs(f.V), l = g.Height, e = g.Eccentricity, t = g.StemThickness;
         double fyT = g.TSteel.Fy(Math.Max(t, g.TFlange));
