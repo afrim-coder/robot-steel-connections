@@ -101,7 +101,7 @@ public static class EndPlateChecks
         {
             double x = beff * c.Tw / avc;
             double w1 = 1 / Math.Sqrt(1 + 1.3 * x * x), w2 = 1 / Math.Sqrt(1 + 5.2 * x * x);
-            return beta <= 1 ? w1 + (1 - beta) * (1 - w1) : w1 + (beta - 1) * (w2 - w1);
+            return beta <= 0.5 ? 1 : beta <= 1 ? w1 + 2 * (1 - beta) * (1 - w1) : w1 + (beta - 1) * (w2 - w1);
         }
 
         var ft = new double[n];
