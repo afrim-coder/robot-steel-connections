@@ -91,6 +91,35 @@ public class PlatformTConnectionTests
     }
 
     [Fact]
+    public void As_a_moment_connection_the_bolts_get_the_moment_of_the_shear_too()
+    {
+        var hinge = Design("Platform T", 93);
+        Assert.Contains(hinge.EarlyWarnings, w => w.Contains("as rigid"));   // and the connection is a hinge
+        Assert.DoesNotContain(hinge.Governing, c => c.Name.StartsWith("Moment resistance"));
+        var v = hinge.Case.Fields(hinge.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
+        Assert.Equal(false, v["moment"]);
+        v["moment"] = true;
+        var d = hinge.Case.Verify(hinge.Case.Geometry(v), Nl);
+        Assert.DoesNotContain(d.EarlyWarnings, w => w.Contains("as rigid"));
+        var c = d.Governing.Single(x => x.Name.StartsWith("Moment resistance"));
+        var g = ((PlatformTSizes)d.Geometry).Geometry;
+        Assert.Equal(93e3 * (6.5 / 2 + g.Eccentricity), c.Ed, 0);   // Robot's moment is zero in this joint
+        Assert.True(((PlatformTSizes)hinge.Case.Design(Nl, d.Geometry).Geometry).Geometry.MomentConnection);
+    }
+
+    [Theory]
+    [InlineData(true, 50, 4)]     // start of the bar: the support pushes up with a positive shear
+    [InlineData(false, -50, 4)]
+    [InlineData(true, -50, -4)]   // uplift
+    public void The_moment_from_Robot_adds_to_that_of_the_shear_if_it_sags(bool start, double vz, double expected)
+    {
+        var node = Joint(93);
+        node = node with { Members = node.Members.Select(m => m.Bar == 21 ? m with { NodeIsStart = start, Forces = new[] { ForceSet.FromKiloNewtons(m.Forces[0].CaseName, 0, 0, vz, 0, 4, 0) } } : m).ToArray() };
+        var c = (PlatformTCase)ConnectionTypes.All.First(t => t.Name == "Platform T").TryCreate(node, out _)!;
+        Assert.Equal(expected * 1e6, c.EndForces[0].M);
+    }
+
+    [Fact]
     public void A_connection_saved_with_the_T_as_one_part_still_opens()
     {
         var c = Design("Platform T", 40).Case;

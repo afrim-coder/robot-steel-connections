@@ -47,7 +47,7 @@ public sealed record HeaderPlateGeometry(
 
 public sealed record HeaderPlateMembers(ISection Primary, SteelGrade PrimarySteel, ISection Secondary, SteelGrade SecondarySteel);
 
-public sealed record HeaderPlateForces(string CaseName, double V, double N = 0);
+public sealed record HeaderPlateForces(string CaseName, double V, double N = 0, double M = 0);   // M: only used by moment variants (Platform T)
 
 public sealed record HeaderPlateDesign(HeaderPlateMembers Members, HeaderPlateGeometry Geometry,
     IReadOnlyList<CheckResult> Detailing, GoverningCaseSelector.Outcome Outcome)

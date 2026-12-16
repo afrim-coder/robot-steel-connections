@@ -43,7 +43,7 @@ public sealed record PlatformTSizes(PlatformTGeometry Geometry, ISection? CutFro
         var t = Geometry;
         string size = $"stem {t.StemLength:0.#} × {t.StemThickness:0.#}, {t.StemH:0.#} mm high, {t.TSteel}, welds a = {t.StemWeldThroat:0.#} to the web" + (t.StemWeldedToFlanges ? " and both flanges" : "");
         return t.EndPlate.Describe().Replace("Header plate", "End plate") + (t.EndPlateWeldedToSecondaryFlanges ? $", welded to both flanges of its beam a = {t.SecondaryFlangeWeldThroat:0.#}" : "") + (CutFrom is { } s ? $"; T cut from {s.Name}, flange {t.TH:0.#} mm high, {size}" : $"; T welded from plates, flange {t.TH:0.#} × {t.TB:0.#} × {t.TFlange:0.#}, {size}")
-            + (t.TFlangeWeldedToPrimaryFlanges ? $"; T flange welded to both flanges of the other beam a = {t.TFlangeWeldThroat:0.#}" : "");
+            + (t.TFlangeWeldedToPrimaryFlanges ? $"; T flange welded to both flanges of the other beam a = {t.TFlangeWeldThroat:0.#}" : "") + (t.MomentConnection ? "; moment connection" : "");
     }
 
     /// <summary>European sections to cut a T from (EN 10365). Heavy ones have the thick web that a stem needs.</summary>
@@ -65,19 +65,26 @@ public sealed class PlatformTCase : BeamIntoBeamCase
     public PlatformTCase(IConnectionType type, BeamIntoBeam joint) : base(type, joint)
     {
         Members = new PlatformTMembers(Primary, PrimarySteel, Secondary, SecondarySteel);
-        EndForces = joint.Forces.Select(f => new HeaderPlateForces(f.CaseName, f.V, f.N)).ToList();
+        // M at the middle of the beam that runs on. Positive: it adds to the moment of V over the length of the T
+        EndForces = joint.Forces.Select(f => new HeaderPlateForces(f.CaseName, f.V, f.N, (joint.Secondary.NodeIsStart ? f.V : -f.V) < 0 ? -f.My : f.My)).ToList();
     }
 
     public PlatformTMembers Members { get; }
     public IReadOnlyList<HeaderPlateForces> EndForces { get; }
 
     public override string Title => "Platform T: end plate bolted to a T on the web of the other beam";
-    protected override string ForceNote => "The Platform T is designed for V. N is only checked in the weld of the end plate.";
+    protected override string ForceNote => "The Platform T is designed for V. N is only checked in the weld of the end plate. M is at the middle of the beam that runs on. It is designed for if the connection is a moment connection.";
+    protected override string NotDesignedFor => "V sideways is not designed for.";
+    protected override bool FixityFollowsSizes => true;
+    internal string? BarEnd(bool moment) => Fixity(!moment)?.Replace(", or choose a moment connection.", ", or tick Moment connection under Members.");
     public override IReadOnlyList<string> Warnings => base.Warnings.Concat(EndForces.Where(f => f.N > SmallTension * Math.Abs(f.V))
         .Select(f => $"{f.CaseName}: the beam pulls with {K(f.N)} kN. Bolts, plate and T are not checked for that.")).ToList();
 
     /// <summary>The end plate and the T are as high as the beams, so the beam that ends here needs no notch.</summary>
     public override ConnectionDesign Design(NationalAnnex na) => Verify(Plates(PlatformTDesigner.Design(Members, EndForces, na).Geometry), na);
+
+    public override ConnectionDesign Design(NationalAnnex na, IConnectionGeometry like) =>
+        like is PlatformTSizes { Geometry.MomentConnection: true } ? Verify(Plates(PlatformTDesigner.Design(Members, EndForces, na, moment: true).Geometry), na) : Design(na);
 
     /// <summary>Height between the flanges of the beam that runs on.</summary>
     private double Between => Primary.H - 2 * Primary.Tf;
@@ -120,7 +127,7 @@ public sealed class PlatformTCase : BeamIntoBeamCase
         {
             new PartSlot("stiffener:notch", End, $"Notch stiffeners on {End}", "bs", "ts", "past") { Required = false, Toggle = "stiff", On = new[] { "cut:top", "cut:bottom" } },
             new PartSlot("plate:doubler", End, $"Web doubler plate on {End}", "td", "past") { Required = false, Without = new Dictionary<string, object> { ["td"] = 0.0 }, Start = new Dictionary<string, object> { ["td"] = 8.0 } },
-            new PartSlot(PartSlot.Members, "", "Members", "drop"),
+            new PartSlot(PartSlot.Members, "", "Members", "moment", "drop"),
         }).ToList();
     }
 
@@ -167,7 +174,7 @@ public sealed class PlatformTCase : BeamIntoBeamCase
             FieldOf.Number(tee, "stem", "Stem length", t.StemLength, 10, 500, 5, "!tips"), FieldOf.Steel(tee, "tsteel", "Steel", t.TSteel),
             FieldOf.Number(tee, "as", "Stem a", t.StemWeldThroat, 3, 20), FieldOf.Number(tee, "aft", "T flange a", sizes.TipWeld > 0 ? sizes.TipWeld : 3, 3, 20, 1, "tips"),
             FieldOf.Number(notch, "nt", "Notch top", g.NotchTop, 0, 500, 5), FieldOf.Number(notch, "nb", "bottom", g.NotchBottom, 0, 500, 5), FieldOf.Number(notch, "nl", "length", g.NotchLength, 0, 1000, 5),
-            FieldOf.Number(notch, "drop", "Level drop", g.SecondaryTopDrop, 0, 1000, 5),
+            FieldOf.Check(notch, "moment", "Moment connection", t.MomentConnection), FieldOf.Number(notch, "drop", "Level drop", g.SecondaryTopDrop, 0, 1000, 5),
             FieldOf.Check(extra, "stiff", "Notch stiffeners", g.HasNotchStiffeners),
             FieldOf.Number(extra, "bs", "Width", g.HasNotchStiffeners ? g.NotchStiffenerOutstand : Math.Floor(((Secondary.B - Secondary.Tw) / 2 - 10) / 5) * 5, 10, 500, 5, "stiff"),
             FieldOf.Number(extra, "ts", "Thickness", g.HasNotchStiffeners ? g.NotchStiffenerThickness : 8, 4, 60, 1, "stiff"),
@@ -190,7 +197,7 @@ public sealed class PlatformTCase : BeamIntoBeamCase
             N("ptop"), (N("hp") - (rows - 1) * N("p1")) / 2, N("bp"), N("a"), N("nt"), N("nb"), N("nl"), N("drop"), stiff ? N("bs") : 0, stiff ? N("ts") : 0, N("td"), N("past"));
         return new PlatformTSizes(new PlatformTGeometry(plate, from?.Tf ?? N("tf"), from?.Tw ?? N("tw"), tips ? (Primary.B - Primary.Tw) / 2 : N("stem"), N("as"), FieldOf.Steel(v["tsteel"]), from is null ? N("af") : 0,
             full ? Between : N("hs"), full, full ? N("cope") : 0,
-            N("th"), from?.B ?? N("tb"), N("tt") - N("ptop"), plateReaches ? N("afl") : 0, teeReaches ? N("aft") : 0), from, N("tb"), N("afl"), tips, N("aft"));
+            N("th"), from?.B ?? N("tb"), N("tt") - N("ptop"), plateReaches ? N("afl") : 0, teeReaches ? N("aft") : 0, (bool)v["moment"]), from, N("tb"), N("afl"), tips, N("aft"));
     }
 }
 
@@ -202,7 +209,8 @@ public sealed class PlatformTResult : ConnectionDesign
     {
         _case = c; Sizes = sizes; Annex = na;
         Design = design with { Detailing = design.Detailing.Concat(Fit(sizes, design.Members)).ToList() };
-        Governing = design.Outcome.Governing.Where(r => !double.IsInfinity(r.Rd)).ToList();   // the twist has no limit: it is a warning
+        Governing = design.Outcome.Governing.Where(r => !double.IsInfinity(r.Rd))
+            .Select(r => r with { Name = r.Name.Replace(" + N share, MB = moment at the bolt plane)", ")") }).ToList();   // the twist has no limit: it is a warning
     }
 
     public PlatformTSizes Sizes { get; }
@@ -212,6 +220,8 @@ public sealed class PlatformTResult : ConnectionDesign
     public override NationalAnnex Annex { get; }
     public override IReadOnlyList<CheckResult> Detailing => Design.Detailing;
     public override IReadOnlyList<CheckResult> Governing { get; }
+    public override bool IsMemberCheck(CheckResult c) => PlatformTDesigner.IsMemberCheck(c);
+    public override string MemberWarning => string.Join(" ", Governing.Where(c => IsMemberCheck(c) && !c.Passes).Select(c => $"Beam {_case.Joint.Secondary.Bar} is too weak: {c.Name.Replace(" (member check)", "").ToLowerInvariant()}, {c.Utilization * 100:0}%."));
 
     /// <summary>What must fit beside the engine's own rules.</summary>
     private static IEnumerable<CheckResult> Fit(PlatformTSizes s, PlatformTMembers m)
@@ -242,6 +252,7 @@ public sealed class PlatformTResult : ConnectionDesign
         get
         {
             var (t, m, joint, list) = (Sizes.Geometry, Design.Members, _case.Joint, new List<string>());
+            if (_case.BarEnd(t.MomentConnection) is { } end) list.Add(end);
             string Reach(ISection beam) => $"Its top and bottom must be at most {beam.Tf - PlatformTSizes.Overlap:0.#} mm inside the top and bottom of that beam.";
             if (Sizes.FlangeWeld > 0 && !t.EndPlateWeldedToSecondaryFlanges) list.Add($"The end plate is not welded to the flanges of beam {joint.Secondary.Bar}. {Reach(m.Secondary)}");
             if (Sizes.AtTips && Sizes.TipWeld > 0 && !t.TFlangeWeldedToPrimaryFlanges) list.Add($"The flange of the T is not welded to the flanges of beam {joint.Primary.Bar}. {Reach(m.Primary)}");
@@ -250,20 +261,25 @@ public sealed class PlatformTResult : ConnectionDesign
     }
     public override IReadOnlyList<string> Warnings => EarlyWarnings.Concat(new[]
     {
-        BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, _case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Eccentricity)),
+        Sizes.Geometry.MomentConnection ? StiffTwist : BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, _case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Eccentricity)),
     }).ToList();
+
+    /// <summary>The moment that Robot gives at the middle of the beam that runs on is what twists it, if the connection is stiff.</summary>
+    private string StiffTwist => $"Not checked: beam {_case.Joint.Primary.Bar} is twisted by {_case.EndForces.Max(f => Math.Abs(f.M)) / 1e6:0.0} kNm if this connection is stiff, as in Robot. If it gives way, the twisting goes up to {_case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Eccentricity) / 1e6:0.0} kNm. The stiffness is not calculated.";
 
     public override string NotChecked => "Not checked: twisting of the beam that runs on" + (Sizes.Geometry.EndPlate.NotchTop + Sizes.Geometry.EndPlate.NotchBottom > 0 ? ", and buckling of the notched beam" : "") + (Sizes.Geometry.EndPlate.WebDoublerThickness > 0 ? ", and the welds between the web doubler and the web." : ".");
     public override string Codes => "EN 1993-1-8, EN 1993-1-1, SCI P358";
     public override IReadOnlyList<string> Limitations => new[]
     {
-        "The connection is designed as a hinge at the bolts. The end moment and the sideways shear from Robot are not designed for.",
+        Sizes.Geometry.MomentConnection
+            ? "The connection is designed for the end moment from Robot. Robot gives it at the middle of the beam that runs on. The shear adds to it on the way to the bolts. The sideways shear is not designed for. The stiffness of the connection is not calculated."
+            : "The connection is designed as a hinge at the bolts. The end moment and the sideways shear from Robot are not designed for.",
         BeamIntoBeamCase.Level(Sizes.Geometry.EndPlate.SecondaryTopDrop),
         "Twisting of the beam that runs on is not checked. The load comes from one side only, and the T makes its lever arm longer.",
         Sizes.Geometry.StemWeldedToFlanges
             ? "The shear is taken at the bolts. The welds to the web carry it. The moment from there goes into the two flanges as a pair of forces, through the welds between the stem and the flanges."
             : "The shear is taken at the bolts. The stem of the T and its welds carry the moment from there to the web of the beam that runs on.",
-        "A plate as high as the beam is stiffer than a short one. So is one that is welded to the flanges of its beam. It is still designed as a hinge.",
+        "A plate as high as the beam is stiffer than a short one. So is one that is welded to the flanges of its beam. " + (Sizes.Geometry.MomentConnection ? "" : "It is still designed as a hinge."),
     }.Concat(Sizes.Geometry.TFlangeWeldedToPrimaryFlanges ? new[] { "The welds between the flange of the T and the flanges of the beam that runs on are not counted in the strength. They will take some of the load." } : new string[0]).ToList();
 
     public override IReadOnlyList<(string Name, string Text)> Inputs

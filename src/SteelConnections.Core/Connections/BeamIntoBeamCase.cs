@@ -50,10 +50,14 @@ public abstract class BeamIntoBeamCase : ConnectionCase
     /// <summary>The connection works as a hinge.</summary>
     protected virtual bool Pinned => true;
 
+    /// <summary>The sizes decide if it is a hinge, so the design warns about the bar end in Robot.</summary>
+    protected virtual bool FixityFollowsSizes => false;
+    protected virtual string NotDesignedFor => "V sideways and M are not designed for.";
+
     /// <summary>The bar end in Robot and the connection must both be hinged or both be rigid.</summary>
-    private string? Fixity()
+    protected string? Fixity(bool pinned)
     {
-        if (Pinned)
+        if (pinned)
             return Joint.Secondary.Released ? null
                 : $"Robot models the end of beam {Joint.Secondary.Bar} as rigid. The forces include a moment of {M(Joint.Forces.Max(f => Math.Abs(f.My)))} kNm that this pinned connection does not carry. Release the bar end in Robot and calculate again"
                     + (Joint.OnColumn ? "." : ", or choose a moment connection.");
@@ -70,7 +74,7 @@ public abstract class BeamIntoBeamCase : ConnectionCase
     }
     public override string Bars => $"beam that ends here {Joint.Secondary.Bar}; beam that runs on {Joint.Primary.Bar}";
     public override IReadOnlyList<string> CaseNames => Joint.Forces.Select(f => f.CaseName).ToList();
-    public override ForceTable Forces => new($"End forces of the beam that ends here. N positive in tension. {ForceNote} V sideways and M are not designed for.",
+    public override ForceTable Forces => new($"End forces of the beam that ends here. N positive in tension. {ForceNote} {NotDesignedFor}",
         new[] { "Combination", "V (kN)", "N (kN)", "V sideways (kN)", "M (kNm)" },
         Joint.Forces.Select(f => (IReadOnlyList<string>)new[] { f.CaseName, K(f.V), K(f.N), K(f.Vy), M(f.My) }).ToList());
 
@@ -79,7 +83,7 @@ public abstract class BeamIntoBeamCase : ConnectionCase
         get
         {
             var list = Joint.Warnings.ToList();
-            if (Fixity() is { } fixity) list.Insert(0, fixity);
+            if (!FixityFollowsSizes && Fixity(Pinned) is { } fixity) list.Insert(0, fixity);
             if (Math.Abs(Joint.Primary.Dz) < 0.5 && Math.Abs(Primary.H - Secondary.H) > 0.5)
                 list.Add("The beams have different depths. The design starts with their tops at one level; in Robot their centre lines are at one level. Set Level drop if needed.");
             return list;

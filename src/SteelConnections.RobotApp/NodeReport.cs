@@ -188,7 +188,7 @@ public sealed class NodeReport
     {
         if (!HasParts) return;
         var c = Found!.Case;
-        Proposed = c.Design(Annex);
+        Proposed = c.Design(Annex, Found.Geometry);
         var best = PartList.Of(c, Proposed.Geometry);
         Edit(Parts.Select(p => best.FirstOrDefault(b => b.SamePlace(p)) ?? p).ToList());
         var more = best.Where(b => !b.IsMembers && !Parts.Any(p => p.SamePlace(b))).Select(Found.NameOf).ToList();

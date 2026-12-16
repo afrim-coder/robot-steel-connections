@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SteelConnections.Core.Codes;
+using SteelConnections.Core.Components;
 using SteelConnections.Core.Connections.HeaderPlate;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Materials;
@@ -33,7 +34,8 @@ public sealed record PlatformTGeometry(
     double? TFlangeWidth = null,            // own width (null = end plate width)
     double? TFlangeTopFromPlateTop = null,  // T flange top below the end plate top (null = centred on the end plate)
     double SecondaryFlangeWeldThroat = 0,
-    double TFlangeWeldThroat = 0) : IConnectionGeometry   // > 0: end plate also welded to both flanges of the connected beam   // corner cut of the stem at the primary web/flange root, both legs   // stem height at the primary web, centred on the plate (copes clear the flanges); null = plate height
+    double TFlangeWeldThroat = 0,
+    bool MomentConnection = false) : IConnectionGeometry   // true: the beam-end moment from Robot is designed for (bolts in tension, flange welds, stem)   // > 0: end plate also welded to both flanges of the connected beam   // corner cut of the stem at the primary web/flange root, both legs   // stem height at the primary web, centred on the plate (copes clear the flanges); null = plate height
 {
     /// <summary>End plate and T flange height. May be the full beam depth (plate welded to the flanges too).</summary>
     public double Height => EndPlate.Hp;
@@ -75,6 +77,10 @@ public sealed record PlatformTGeometry(
     public double StemFlangeWeldLength(ISection primary) =>
         Math.Max(Math.Min(StemLength, (primary.B - primary.Tw) / 2) - StemCope - 2 * StemWeldThroat, 0);
     public double Eccentricity => StemLength + TFlange;
+    /// <summary>Moment connection: Robot's My (signed, positive when it adds to |V|·a) is at the main-beam centre line; the bolt
+    /// plane is a = tw1/2 + stem + tT further out, so the bolts see max(|M|, |M + |V|·a|).</summary>
+    public double BoltMoment(ISection primary, double m, double v) =>
+        Math.Max(Math.Abs(m), Math.Abs(m + Math.Abs(v) * (primary.Tw / 2 + StemLength + TFlange)));
     public string Describe() =>
         $"{EndPlate.Describe()}" + (EndPlateWeldedToSecondaryFlanges ? $", end plate also welded to both beam flanges a = {SecondaryFlangeWeldThroat:0}" : "") +
         $"; welded T: flange {TH:0}×{TB:0}×{TFlange:0} (separate plate, top {TTopFromPlateTop:0} mm below the end plate top), stem {StemLength:0}×{StemThickness:0}, stem height at the web {StemH:0} {TSteel}, " +
@@ -238,10 +244,18 @@ public static class PlatformTChecks
             double LenFor(FlangeWeldSide side) => side == FlangeWeldSide.Outside
                 ? Math.Max(Math.Min(g.EndPlate.Bp, sec.B) - 2 * af, 0)
                 : Math.Max(Math.Min(g.EndPlate.Bp, sec.B) - sec.Tw - 2 * sec.R - 4 * af, 0);
-            double lf = LenFor(g.EndPlateWeldSideTop(sec)) + LenFor(g.EndPlateWeldSideBottom(sec));
+            double lTop = LenFor(g.EndPlateWeldSideTop(sec)), lBot = LenFor(g.EndPlateWeldSideBottom(sec));
             double nF = Math.Abs(f.N) * 2 * sec.B * sec.Tf / sec.A;
             var wfl = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tf, g.EndPlate.Tp), na);
-            yield return wfl.Simplified(nF / Math.Max(lf, 1), af) with { Name = "Beam flanges to end plate welds (flange share of N)" };
+            if (g.MomentConnection)
+            {
+                // each flange: flange force from M plus half the flange share of N, on that flange's weld
+                double ffl = g.BoltMoment(pri, f.M, f.V) / (sec.H - sec.Tf) + nF / 2;
+                yield return wfl.Simplified(ffl / Math.Max(Math.Min(lTop, lBot), 1), af) with { Name = "Beam flange to end plate weld (Ff = MB / (h2 − tf2) + N share, MB = moment at the bolt plane)" };
+            }
+            else
+                yield return wfl.Simplified(nF / Math.Max(lTop + lBot, 1), af) with { Name = "Beam flanges to end plate welds (flange share of N)" };
+            if (!g.MomentConnection)
             yield return new CheckResult("End plate welded to the beam flanges: joint stiffer than nominally pinned (informative)", "EN 1993-1-8 §5.2.2",
                 "full-depth end plate welded all round gives some moment fixity; check the rotation the frame analysis assumes", "—",
                 0, double.PositiveInfinity, "—");
@@ -251,14 +265,19 @@ public static class PlatformTChecks
                 "not counted: V is taken by the stem-to-web welds and V·e by the stem-to-flange welds; these welds will attract some of that load",
                 $"a = {g.TFlangeWeldThroat:0} mm, top {g.TFlangeWeldSideTop(pri)}, bottom {g.TFlangeWeldSideBottom(pri)}", 0, double.PositiveInfinity, "—");
         double v = Math.Abs(f.V), l = g.StemH, lWeb = g.StemWebLength, e = g.Eccentricity, t = g.StemThickness;
+        double mJ = g.MomentConnection ? Math.Abs(f.M) : 0;
+        if (g.MomentConnection)
+            foreach (var c in MomentChecks(mem, g, f, na)) yield return c;
+        double mStem = v * e + mJ;                       // moment in the stem at the primary web (beam moment adds to V·e)
+        string mTxt = g.MomentConnection ? "V · e + |M|" : "V · e";
         double fyT = g.TSteel.Fy(Math.Max(t, g.TFlange));
         // Stem: shear and bending at the weld root (elastic, shear interaction §6.2.8)
         double vRd = lWeb * t * fyT / (Math.Sqrt(3) * na.GammaM0);
         yield return new CheckResult("T stem, shear at the primary web", "EN 1993-1-1 §6.2.6",
             g.StemWeldedToFlanges ? "VRd = (hT − 2·cope) · tw,T · fy / (√3 · γM0)" : "VRd = hT · tw,T · fy / (√3 · γM0)", $"{lWeb:0} · {t:0}", v, vRd, "N");
         double rho = v > 0.5 * vRd ? Math.Pow(2 * v / vRd - 1, 2) : 0;
-        yield return new CheckResult("T stem, bending at the primary web", "EN 1993-1-1 §6.2.5, §6.2.8", "V · e ≤ (1 − ρ) · tw,T · hT² / 6 · fy / γM0",
-            $"e = {e:0} mm" + (rho > 0 ? $", ρ = {rho:0.###}" : ""), v * e, (1 - rho) * t * l * l / 6 * fyT / na.GammaM0, "N·mm");
+        yield return new CheckResult("T stem, bending at the primary web", "EN 1993-1-1 §6.2.5, §6.2.8", $"{mTxt} ≤ (1 − ρ) · tw,T · hT² / 6 · fy / γM0",
+            $"e = {e:0} mm" + (mJ > 0 ? $", M = {mJ / 1e6:0.00} kNm" : "") + (rho > 0 ? $", ρ = {rho:0.###}" : ""), mStem, (1 - rho) * t * l * l / 6 * fyT / na.GammaM0, "N·mm");
         if (e > t / 0.15 && !g.StemWeldedToFlanges)
         {
             // Long stem: lateral-torsional buckling as a long fin plate (SCI P358), curve d
@@ -267,8 +286,8 @@ public static class PlatformTChecks
             double phi = 0.5 * (1 + 0.76 * (lam - 0.2) + lam * lam);
             double chi = lam <= 0.2 ? 1 : Math.Min(1, 1 / (phi + Math.Sqrt(phi * phi - lam * lam)));
             yield return new CheckResult("T stem, lateral-torsional buckling (long stem)", "EN 1993-1-1 §6.3.2.2 (SCI P358 long fin plate, curve d)",
-                "V · e ≤ χLT · tw,T · hT² / 6 · fy / γM1, λ̄LT = 2.8·√(e·hT/(1.5·t²)) / (86.8·ε)",
-                $"λ̄LT = {lam:0.###}, χLT = {chi:0.###}", v * e, chi * t * l * l / 6 * fyT / na.GammaM1, "N·mm");
+                $"{mTxt} ≤ χLT · tw,T · hT² / 6 · fy / γM1, λ̄LT = 2.8·√(e·hT/(1.5·t²)) / (86.8·ε)",
+                $"λ̄LT = {lam:0.###}, χLT = {chi:0.###}", mStem, chi * t * l * l / 6 * fyT / na.GammaM1, "N·mm");
         }
         // Stem welds: two lines of length hT, shear V and moment V·e (elastic weld group)
         double lw = lWeb - 2 * g.StemWeldThroat;
@@ -279,15 +298,15 @@ public static class PlatformTChecks
             // V into the web welds; V·e as a force pair into the welds on the top and bottom flange, along the stem
             fm = 0;
             yield return w.Simplified(fv, g.StemWeldThroat) with { Name = "T stem to primary web welds (V)" };
-            double hPair = v * e / (pri.H - 2 * pri.Tf);
+            double hPair = mStem / (pri.H - 2 * pri.Tf);
             double lwf = Math.Max(2 * g.StemFlangeWeldLength(pri), 1);   // one weld each flange, up to the flange tip
             var wf = new FilletWeld(mem.PrimarySteel, Math.Min(pri.Tf, t), na);
-            yield return wf.Simplified(hPair / lwf, g.StemWeldThroat) with { Name = "T stem to primary flange welds (H = V·e / (h1 − 2·tf1))" };
+            yield return wf.Simplified(hPair / lwf, g.StemWeldThroat) with { Name = $"T stem to primary flange welds (H = {mTxt} / (h1 − 2·tf1))" };
         }
         else
         {
-            fm = v * e / (2 * lw * lw / 6);
-            yield return w.Simplified(Math.Sqrt(fv * fv + fm * fm), g.StemWeldThroat) with { Name = "T stem to primary web welds (V and V·e)" };
+            fm = mStem / (2 * lw * lw / 6);
+            yield return w.Simplified(Math.Sqrt(fv * fv + fm * fm), g.StemWeldThroat) with { Name = $"T stem to primary web welds (V and {mTxt})" };
         }
         // Primary web: local shear at the stem welds and punching (SCI P358 fin plate rule)
         double fyP = mem.PrimarySteel.Fy(pri.Tw), fuP = mem.PrimarySteel.Fu(pri.Tw);
@@ -306,8 +325,117 @@ public static class PlatformTChecks
         double fWeb = 2 * Math.Sqrt(fv * fv + fm * fm);
         yield return new CheckResult("Primary web, punching at the stem welds", "EN 1993-1-1 §6.2.6 (local)",
             "2 · fw,max ≤ 2 · tw1 · fu,1 / (√3 · γM2)", $"fw,max = {fWeb / 2:0} N/mm per weld line", fWeb, 2 * pri.Tw * fuP / (Math.Sqrt(3) * na.GammaM2), "N/mm");
-        yield return new CheckResult("Torsion into the primary from V·e (member check, informative)", "—",
-            "T = V · (e + tw1/2) must be carried by the primary", $"T = {v * (e + pri.Tw / 2) / 1e6:0.00} kNm", v * (e + pri.Tw / 2), double.PositiveInfinity, "N·mm");
+        double torHinge = v * (e + pri.Tw / 2);
+        if (g.MomentConnection)
+            yield return new CheckResult("Torsion into the primary (member check, informative)", "—",
+                "stiff joint: T = |M| at the node (Robot); if the joint behaves as a hinge: T = V · (e + tw1/2). Probably semi-rigid: between the two",
+                $"T = {mJ / 1e6:0.00} kNm (stiff) … {torHinge / 1e6:0.00} kNm (hinge)", Math.Max(mJ, torHinge), double.PositiveInfinity, "N·mm");
+        else
+            yield return new CheckResult("Torsion into the primary from V·e (member check, informative)", "—",
+                "T = V · (e + tw1/2) must be carried by the primary", $"T = {torHinge / 1e6:0.00} kNm", torHinge, double.PositiveInfinity, "N·mm");
+    }
+
+    /// <summary>Moment variant: the end plate and the T flange are bolted together; bolt rows on the tension side work as
+    /// T-stubs in both plates (EN 1993-1-8 §6.2.4, Table 6.6 lengths), compression at the other flange of the beam (or the
+    /// T flange edge if that is nearer). Mj,Rd = Σ Ft,Rd,i · hi, both bending directions (Robot sign conventions differ at
+    /// bar ends). Bolts also take V: shear + tension interaction.</summary>
+    static IEnumerable<CheckResult> MomentChecks(PlatformTMembers mem, PlatformTGeometry g, HeaderPlateForces f, NationalAnnex na)
+    {
+        var sec = mem.Secondary; var ep = g.EndPlate;
+        double m = g.BoltMoment(mem.Primary, f.M, f.V);   // at the bolt plane, not Robot's node value
+        var bolt = new Bolts.BoltResistance(ep.Bolt, ep.BoltGrade, na);
+        double ftRd = bolt.Tension(0).Rd;
+        // rows in secondary coordinates (from the beam top)
+        var rows = Enumerable.Range(0, ep.Rows).Select(i => ep.PlateTopFromBeamTop + ep.E1 + i * ep.P1).ToArray();
+        double tTopSec = ep.PlateTopFromBeamTop + g.TTopFromPlateTop, tBotSec = tTopSec + g.TH;
+        double plBot = ep.PlateTopFromBeamTop + ep.Hp;
+        // hinge distances m and edge distances e of the two T-stubs (one bolt each side of the web / stem)
+        double mEp = ep.P3 / 2 - sec.Tw / 2 - 0.8 * ep.WeldThroat * Math.Sqrt(2), eEp = ep.E2;
+        double mT = ep.P3 / 2 - g.StemThickness / 2 - 0.8 * g.StemWeldThroat * Math.Sqrt(2), eT = g.TE2;
+        double fyEp = ep.PlateSteel.Fy(ep.Tp), fyT = g.TSteel.Fy(g.TFlange);
+
+        (double mRd, string text, double ftMax) Direction(bool topInTension)
+        {
+            // compression centre: mid-thickness of the compression flange, limited to the plates' common edge
+            double zc = topInTension ? Math.Min(sec.H - sec.Tf / 2, Math.Min(tBotSec, plBot)) : Math.Max(sec.Tf / 2, Math.Max(tTopSec, ep.PlateTopFromBeamTop));
+            double zt = topInTension ? sec.Tf / 2 : sec.H - sec.Tf / 2;
+            var tRows = rows.Where(z => Math.Abs(z - zt) < Math.Abs(z - zc)).OrderBy(z => Math.Abs(z - zc)).Reverse().ToArray();
+            if (tRows.Length == 0) return (0, "no bolt row on the tension side", 0);
+            int n = tRows.Length; double p = ep.P1;
+            double RowRd(double mm, double e, double tf, double fy, double leffCp, double leffNc) =>
+                TStub.Resistance(leffCp, leffNc, tf, fy, mm, e, 2 * ftRd, na).Rd;
+            // per row (individual) and the group of all tension rows (Table 6.6: end rows πm + p / 2m + 0.625e + 0.5p, inner 2p / p)
+            double sumRd = 0, mRd = 0; var parts = new List<string>();
+            double[] rowRd = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double fEp = RowRd(mEp, eEp, ep.Tp, fyEp, Math.Min(2 * Math.PI * mEp, 4 * mEp + 1.25 * eEp), 4 * mEp + 1.25 * eEp);
+                double fT = RowRd(mT, eT, g.TFlange, fyT, Math.Min(2 * Math.PI * mT, 4 * mT + 1.25 * eT), 4 * mT + 1.25 * eT);
+                rowRd[i] = Math.Min(Math.Min(fEp, fT), 2 * ftRd);
+            }
+            if (n > 1)
+            {
+                double GroupLeff(double mm, double e, bool cp) => cp
+                    ? 2 * (Math.PI * mm + p) + (n - 2) * 2 * p
+                    : 2 * (2 * mm + 0.625 * e + 0.5 * p) + (n - 2) * p;
+                double gEp = TStub.Resistance(Math.Min(GroupLeff(mEp, eEp, true), GroupLeff(mEp, eEp, false)), GroupLeff(mEp, eEp, false), ep.Tp, fyEp, mEp, eEp, 2 * n * ftRd, na).Rd;
+                double gT = TStub.Resistance(Math.Min(GroupLeff(mT, eT, true), GroupLeff(mT, eT, false)), GroupLeff(mT, eT, false), g.TFlange, fyT, mT, eT, 2 * n * ftRd, na).Rd;
+                double group = Math.Min(gEp, gT);
+                // rows taken from the one furthest from compression; later rows limited by the group
+                for (int i = 0; i < n; i++)
+                {
+                    double take = Math.Max(0, Math.Min(rowRd[i], group - sumRd));
+                    rowRd[i] = take; sumRd += take;
+                }
+            }
+            for (int i = 0; i < n; i++)
+            {
+                double h = Math.Abs(tRows[i] - zc);
+                mRd += rowRd[i] * h;
+                parts.Add($"{rowRd[i] / 1e3:0.0} kN × {h:0} mm");
+            }
+            return (mRd, string.Join(" + ", parts), rowRd.Max());
+        }
+        var hog = Direction(true); var sag = Direction(false);
+        var gov = hog.mRd <= sag.mRd ? hog : sag;
+        yield return new CheckResult("Moment resistance of the bolted plates", "EN 1993-1-8 §6.2.7.2",
+            "MB = max(|M|, |M + |V|·a|), a = tw1/2 + stem + tT (Robot's M is at the main-beam centre line); Mj,Rd = Σ Ft,Rd,i · hi (rows on the tension side; Ft,Rd,i = min(end plate T-stub, T flange T-stub, 2·Ft,Rd, group))",
+            $"M = {f.M / 1e6:0.00} kNm, MB = {m / 1e6:0.00} kNm; top in tension: {hog.text} = {hog.mRd / 1e6:0.00} kNm; bottom in tension: {sag.text} = {sag.mRd / 1e6:0.00} kNm",
+            m, gov.mRd, "N·mm");
+        // bolts: tension in the outer row plus shear shared by all bolts
+        double ftEd = gov.mRd > 0 ? m / gov.mRd * gov.ftMax / 2 : double.PositiveInfinity;
+        double fvEd = Math.Abs(f.V) / (2 * ep.Rows);
+        yield return bolt.CombinedShearTension(fvEd, ftEd) with { Name = "Bolts, shear + tension (outer tension row)" };
+        // The row tension passes from the end plate into the beam web, and from the T flange into the stem (Table 6.1 rows 8/…):
+        // web/stem in tension over beff = ℓeff of the T-stub, and the welds there take the row tension with V
+        double ftRow = 2 * ftEd;
+        double beffEp = Math.Min(2 * Math.PI * mEp, 4 * mEp + 1.25 * eEp), beffT = Math.Min(2 * Math.PI * mT, 4 * mT + 1.25 * eT);
+        yield return new CheckResult("Beam web in tension at the outer row", "EN 1993-1-8 §6.2.6.8", "Ft,wb,Rd = beff,t,wb · tw2 · fy / γM0, beff = ℓeff (end plate)",
+            $"beff = {beffEp:0} mm", ftRow, beffEp * sec.Tw * mem.SecondarySteel.Fy(sec.Tw) / na.GammaM0, "N");
+        yield return new CheckResult("T stem in tension at the outer row", "EN 1993-1-8 §6.2.6.8 (as a beam web)", "Ft,Rd = beff · tw,T · fy / γM0, beff = ℓeff (T flange)",
+            $"beff = {beffT:0} mm", ftRow, beffT * g.StemThickness * g.TSteel.Fy(g.StemThickness) / na.GammaM0, "N");
+        {
+            double webTop = Math.Max(ep.PlateTopFromBeamTop, Math.Max(ep.NotchTop, sec.Tf + sec.R));
+            double webBot = Math.Min(ep.PlateTopFromBeamTop + ep.Hp, sec.H - Math.Max(ep.NotchBottom, sec.Tf + sec.R));
+            double lw = Math.Max(webBot - webTop - 2 * ep.WeldThroat, 1);
+            double fv = Math.Sqrt(f.V * f.V + f.N * f.N) / (2 * lw), ft = ftRow / (2 * beffEp);
+            var w = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, ep.Tp), na);
+            yield return w.Simplified(Math.Sqrt(fv * fv + ft * ft), ep.WeldThroat) with { Name = "Secondary web to end plate welds (V with row tension)" };
+        }
+        if (g.FlangeToStemWeldThroat > 0)
+        {
+            double lfs = Math.Max(Math.Min(g.StemH, g.TH) - 2 * g.FlangeToStemWeldThroat, 1);
+            double fv = Math.Abs(f.V) / (2 * lfs), ft = ftRow / (2 * beffT);
+            var w = new FilletWeld(g.TSteel, Math.Min(g.StemThickness, g.TFlange), na);
+            yield return w.Simplified(Math.Sqrt(fv * fv + ft * ft), g.FlangeToStemWeldThroat) with { Name = "T flange to stem welds (V with row tension)" };
+        }
+        // beam: moment resistance of the section at the joint (member check)
+        double mc = sec.WplY * mem.SecondarySteel.Fy(sec.Tf) / na.GammaM0;
+        yield return new CheckResult("Beam section moment resistance (member check)", "EN 1993-1-1 §6.2.5", "Mc,Rd = Wpl,y · fy / γM0",
+            $"Wpl,y = {sec.WplY / 1e3:0} cm³", m, mc, "N·mm");
+        if (!g.EndPlateWeldedToSecondaryFlanges)
+            yield return new CheckResult("Moment connection: end plate must be welded to the beam flanges", "Fabrication",
+                "the flange forces need a weld to the end plate", "no flange weld", 1, 0, "—");
     }
 
     /// <summary>Plate edge against a flange end: flush (inside weld) or stepped inside the flange thickness (outside fillet).</summary>
@@ -335,7 +463,7 @@ public static class PlatformTDesigner
     public static PlatformTDesign Verify(PlatformTMembers mem, PlatformTGeometry g, IReadOnlyList<HeaderPlateForces> combos, NationalAnnex na)
     {
         var byName = combos.ToDictionary(c => c.CaseName);
-        var outcome = GoverningCaseSelector.Select(combos.Select(c => new ForceSet(c.CaseName, c.N, 0, c.V, 0, 0, 0)),
+        var outcome = GoverningCaseSelector.Select(combos.Select(c => new ForceSet(c.CaseName, c.N, 0, c.V, 0, g.MomentConnection ? c.M : 0, 0)),
             fs => PlatformTChecks.Run(mem, g, byName[fs.CaseName], na));
         return new PlatformTDesign(mem, g, PlatformTChecks.Detailing(mem, g).ToList(), outcome);
     }
@@ -345,7 +473,7 @@ public static class PlatformTDesigner
     /// <summary>Lightest passing Platform T: the stand-off clears the primary flange tips (no notch); the end plate is
     /// partial depth with at least 2 rows inside the clear web depth of both beams. Bolts 8.8 M16–M24.</summary>
     public static PlatformTDesign Design(PlatformTMembers mem, IReadOnlyList<HeaderPlateForces> combos, NationalAnnex na,
-        double secondaryTopDrop = 0, SteelGrade? tSteel = null)
+        double secondaryTopDrop = 0, SteelGrade? tSteel = null, bool moment = false)
     {
         tSteel ??= SteelGrade.S355;
         var pri = mem.Primary; var sec = mem.Secondary;
@@ -404,6 +532,7 @@ public static class PlatformTDesigner
                         : new PlatformTGeometry(ep, tf, tw, stemL, a, tSteel, 0, Math.Min(stemH, ep.Hp));
                     // full-depth end plate: also welded to the inside of both beam flanges (as Afrim details it)
                     if (fullDepth) g = g with { SecondaryFlangeWeldThroat = flangeA };
+                    if (moment) g = g with { MomentConnection = true };
                     if (tWeld)
                     {
                         double th = pri.H - 2 * priStep;

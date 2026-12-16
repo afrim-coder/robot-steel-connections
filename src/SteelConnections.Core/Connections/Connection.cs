@@ -72,6 +72,8 @@ public abstract class ConnectionCase
 
     /// <summary>The lightest sizes that pass for the forces in the model.</summary>
     public abstract ConnectionDesign Design(NationalAnnex na);
+    /// <summary>The same, for what the user chose in these sizes, such as a hinge or a moment connection.</summary>
+    public virtual ConnectionDesign Design(NationalAnnex na, IConnectionGeometry like) => Design(na);
     /// <summary>
     /// Usual sizes to start modelling from. They follow the spacing rules only: the forces are not looked at,
     /// so they may well be too weak.
