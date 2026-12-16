@@ -62,4 +62,18 @@ public class PlatformTTests
         Assert.Equal(FlangeWeldSide.Outside, g.EndPlateWeldSideBottom(Hea200));
         Assert.True(d.Detailing.All(x => x.Passes), string.Join("\n", d.Detailing.Where(x => !x.Passes).Select(x => x.Name + " " + x.Substitution)));
     }
+
+    [Fact]
+    public void Moment_option_checks_the_bolted_plates_and_fails_under_a_large_moment()
+    {
+        var d = PlatformTDesigner.Design(Mem, new[] { new HeaderPlateForces("ULS", 50e3, 0, 3e6) }, NationalAnnex.Netherlands, moment: true);
+        Assert.True(d.Geometry.MomentConnection);
+        var mj = d.Outcome.Governing.Single(c => c.Name == "Moment resistance of the bolted plates");
+        Assert.True(mj.Rd > 3e6, mj.Substitution);
+        var big = PlatformTDesigner.Verify(Mem, d.Geometry, new[] { new HeaderPlateForces("ULS", 50e3, 0, 80e6) }, NationalAnnex.Netherlands);
+        Assert.False(big.Outcome.AllPass);
+        // the hinge version ignores M
+        var hinge = PlatformTDesigner.Verify(Mem, d.Geometry with { MomentConnection = false }, new[] { new HeaderPlateForces("ULS", 50e3, 0, 80e6) }, NationalAnnex.Netherlands);
+        Assert.DoesNotContain(hinge.Outcome.Governing, c => c.Name == "Moment resistance of the bolted plates");
+    }
 }
