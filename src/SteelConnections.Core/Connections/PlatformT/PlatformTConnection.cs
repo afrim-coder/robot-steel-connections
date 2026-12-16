@@ -212,16 +212,7 @@ public sealed class PlatformTResult : ConnectionDesign
         _case = c; Sizes = sizes; Annex = na;
         Design = design with { Detailing = design.Detailing.Concat(Fit(sizes, design.Members)).ToList() };
         Governing = design.Outcome.Governing.Where(r => !double.IsInfinity(r.Rd))
-            .Select(r => Prying(r with { Name = r.Name.Replace(" + N share, MB = moment at the bolt plane)", ")") }))   // the twist has no limit: it is a warning
-            .GroupBy(r => r.Name).Select(g => g.OrderByDescending(r => r.Utilization).First()).ToList();
-    }
-
-    /// <summary>The engine has the prying force in the name of the check. It differs per combination, so it goes to the numbers: one check, one row.</summary>
-    private static CheckResult Prying(CheckResult r)
-    {
-        const string start = ", prying Q = ";
-        int at = r.Name.IndexOf(start, StringComparison.Ordinal), end = r.Name.LastIndexOf(')');
-        return at < 0 || end < at ? r : r with { Name = r.Name.Substring(0, at) + ", with prying)", Substitution = r.Substitution + "; of this tension, prying " + r.Name.Substring(at + start.Length, end - at - start.Length) };
+            .Select(r => r with { Name = r.Name.Replace(" + N share, MB = moment at the bolt plane)", ")") }).ToList();   // the twist has no limit: it is a warning
     }
 
     public PlatformTSizes Sizes { get; }
