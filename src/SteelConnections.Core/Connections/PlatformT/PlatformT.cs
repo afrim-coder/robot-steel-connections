@@ -406,6 +406,29 @@ public static class PlatformTChecks
         double ftEd = gov.mRd > 0 ? m / gov.mRd * gov.ftMax / 2 : double.PositiveInfinity;
         double fvEd = Math.Abs(f.V) / (2 * ep.Rows);
         yield return bolt.CombinedShearTension(fvEd, ftEd) with { Name = "Bolts, shear + tension (outer tension row)" };
+        // The row tension passes from the end plate into the beam web, and from the T flange into the stem (Table 6.1 rows 8/…):
+        // web/stem in tension over beff = ℓeff of the T-stub, and the welds there take the row tension with V
+        double ftRow = 2 * ftEd;
+        double beffEp = Math.Min(2 * Math.PI * mEp, 4 * mEp + 1.25 * eEp), beffT = Math.Min(2 * Math.PI * mT, 4 * mT + 1.25 * eT);
+        yield return new CheckResult("Beam web in tension at the outer row", "EN 1993-1-8 §6.2.6.8", "Ft,wb,Rd = beff,t,wb · tw2 · fy / γM0, beff = ℓeff (end plate)",
+            $"beff = {beffEp:0} mm", ftRow, beffEp * sec.Tw * mem.SecondarySteel.Fy(sec.Tw) / na.GammaM0, "N");
+        yield return new CheckResult("T stem in tension at the outer row", "EN 1993-1-8 §6.2.6.8 (as a beam web)", "Ft,Rd = beff · tw,T · fy / γM0, beff = ℓeff (T flange)",
+            $"beff = {beffT:0} mm", ftRow, beffT * g.StemThickness * g.TSteel.Fy(g.StemThickness) / na.GammaM0, "N");
+        {
+            double webTop = Math.Max(ep.PlateTopFromBeamTop, Math.Max(ep.NotchTop, sec.Tf + sec.R));
+            double webBot = Math.Min(ep.PlateTopFromBeamTop + ep.Hp, sec.H - Math.Max(ep.NotchBottom, sec.Tf + sec.R));
+            double lw = Math.Max(webBot - webTop - 2 * ep.WeldThroat, 1);
+            double fv = Math.Sqrt(f.V * f.V + f.N * f.N) / (2 * lw), ft = ftRow / (2 * beffEp);
+            var w = new FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, ep.Tp), na);
+            yield return w.Simplified(Math.Sqrt(fv * fv + ft * ft), ep.WeldThroat) with { Name = "Secondary web to end plate welds (V with row tension)" };
+        }
+        if (g.FlangeToStemWeldThroat > 0)
+        {
+            double lfs = Math.Max(Math.Min(g.StemH, g.TH) - 2 * g.FlangeToStemWeldThroat, 1);
+            double fv = Math.Abs(f.V) / (2 * lfs), ft = ftRow / (2 * beffT);
+            var w = new FilletWeld(g.TSteel, Math.Min(g.StemThickness, g.TFlange), na);
+            yield return w.Simplified(Math.Sqrt(fv * fv + ft * ft), g.FlangeToStemWeldThroat) with { Name = "T flange to stem welds (V with row tension)" };
+        }
         // beam: moment resistance of the section at the joint (member check)
         double mc = sec.WplY * mem.SecondarySteel.Fy(sec.Tf) / na.GammaM0;
         yield return new CheckResult("Beam section moment resistance (member check)", "EN 1993-1-1 §6.2.5", "Mc,Rd = Wpl,y · fy / γM0",
