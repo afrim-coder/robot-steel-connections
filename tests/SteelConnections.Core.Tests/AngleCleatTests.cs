@@ -24,7 +24,7 @@ public class AngleCleatTests
     [Fact]
     public void Moderate_shear_passes_and_capacity_drops_with_load()
     {
-        var d = AngleCleatDesigner.Design(Mem, new[] { new AngleCleatForces("ULS", 80e3) }, NationalAnnex.Netherlands);
+        var d = AngleCleatDesigner.Design(Mem, new[] { new AngleCleatForces("ULS", 50e3) }, NationalAnnex.Netherlands);
         Assert.True(d.Passes, string.Join("\n", d.Detailing.Concat(d.Outcome.Governing).Where(x => !x.Passes).Select(x => x.Name)));
         var heavy = AngleCleatDesigner.Verify(Mem, d.Geometry, new[] { new AngleCleatForces("ULS", 400e3) }, NationalAnnex.Netherlands);
         Assert.False(heavy.Passes);

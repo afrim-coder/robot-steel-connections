@@ -34,13 +34,18 @@ public sealed record AngleCleatGeometry(
     AngleSection Angle, SteelGrade AngleSteel, BoltSize Bolt, BoltGrade BoltGrade,
     int Rows, double P1, double E1, double CleatTopFromBeamTop, double G1, double G2, double Gap,
     double NotchTop, double NotchBottom, double NotchLength, double SecondaryTopDrop = 0,
-    bool SupportIsColumnFlange = false) : IConnectionGeometry
+    bool SupportIsColumnFlange = false,
+    double NotchStiffenerOutstand = 0, double NotchStiffenerThickness = 0,   // horizontal plates along each notch, per side
+    double WebDoublerThickness = 0) : IConnectionGeometry                     // plate on one face of the beam web at the cleats
 {
+    public bool HasNotchStiffeners => NotchStiffenerOutstand > 0 && NotchStiffenerThickness > 0;
     public double Lc => (Rows - 1) * P1 + 2 * E1;
     public string Describe() =>
         $"2 × {Angle.Name} {AngleSteel} × {Lc:0} long, {Rows} rows of {Bolt} {BoltGrade} (p1 = {P1:0}, e1 = {E1:0}), " +
         $"bolt lines {G1:0} mm (support) and {G2:0} mm (beam) from the heel, gap {Gap:0} mm, " +
-        $"notches {NotchTop:0} top / {NotchBottom:0} bottom × {NotchLength:0}" + (SecondaryTopDrop > 0 ? $", beam {SecondaryTopDrop:0} mm lower" : "");
+        $"notches {NotchTop:0} top / {NotchBottom:0} bottom × {NotchLength:0}" + (SecondaryTopDrop > 0 ? $", beam {SecondaryTopDrop:0} mm lower" : "") +
+        (HasNotchStiffeners ? $", notch stiffeners 2 × {NotchStiffenerOutstand:0}×{NotchStiffenerThickness:0}" : "") +
+        (WebDoublerThickness > 0 ? $", web doubler {WebDoublerThickness:0} mm" : "");
 }
 
 public sealed record AngleCleatMembers(ISection Support, SteelGrade SupportSteel, ISection Secondary, SteelGrade SecondarySteel);
@@ -58,6 +63,7 @@ public static class AngleCleatChecks
     {
         var sec = mem.Secondary; var sup = mem.Support; var a = g.Angle; double d0 = g.Bolt.D0;
         yield return D("Detailing: cleat end distance e1", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, g.E1);
+        yield return D("Detailing: at least 2 bolt rows", "SCI P358 (eccentric bolt group, torsional restraint)", "rows ≥ 2", 2, g.Rows);
         if (g.Rows > 1) yield return D("Detailing: pitch p1", "EN 1993-1-8 Table 3.3", "p1 ≥ 2.2·d0", 2.2 * d0, g.P1);
         yield return D("Detailing: toe distance, support leg", "EN 1993-1-8 Table 3.3", "leg − g1 ≥ 1.2·d0", 1.2 * d0, a.Leg - g.G1);
         yield return D("Detailing: toe distance, beam leg", "EN 1993-1-8 Table 3.3", "leg − g2 ≥ 1.2·d0", 1.2 * d0, a.Leg - g.G2);
@@ -76,6 +82,9 @@ public static class AngleCleatChecks
             yield return D("Detailing: cleat clears the support bottom flange", "Fabrication", "bottom ≤ h1 − tf1 − r1", top + g.Lc, sup.H - sup.Tf - sup.R);
             double needTop = Math.Max(0, sup.Tf + sup.R - g.SecondaryTopDrop);
             if (needTop > 0) yield return D("Detailing: top notch clears the support flange", "Fabrication", "notch ≥ tf1 + r1 − level drop", needTop, g.NotchTop);
+            double needBottom = Math.Max(0, g.SecondaryTopDrop + sec.H - (sup.H - sup.Tf - sup.R));
+            if (needBottom > 0) yield return D("Detailing: bottom notch clears the support flange", "Fabrication",
+                "bottom notch ≥ drop + h2 − (h1 − tf1 − r1)", needBottom, g.NotchBottom);
             if (g.NotchTop > 0 || g.NotchBottom > 0)
                 yield return D("Detailing: notch length clears the support flange", "Fabrication", "gap + notch length ≥ (b1 − tw1)/2 + 5",
                     (sup.B - sup.Tw) / 2 + 5, g.Gap + g.NotchLength);
@@ -113,7 +122,8 @@ public static class AngleCleatChecks
         var webHor = new BoltPosition(true, g.NotchTop > 0, eBeam, Math.Max(e1Web, 1), 0, n > 1 ? g.P1 : 0);
         var legVer = new BoltPosition(true, true, g.E1, a.Leg - g.G2, n > 1 ? g.P1 : 1e6, 0);
         var legHor = new BoltPosition(true, true, a.Leg - g.G2, g.E1, 0, n > 1 ? g.P1 : 0);
-        double FbW(BoltPosition p) => bolt.Bearing(0, sec.Tw, fuW, p).Rd;
+        double tWeb = sec.Tw + g.WebDoublerThickness;   // the bolts pass through the doubler too
+        double FbW(BoltPosition p) => bolt.Bearing(0, tWeb, fuW, p).Rd;
         double FbL(BoltPosition p) => 2 * bolt.Bearing(0, a.T, fuA, p).Rd;
         double uWeb = Math.Sqrt(Math.Pow(fVer / FbW(webVer), 2) + Math.Pow(fHor / FbW(webHor), 2));
         double uLeg = Math.Sqrt(Math.Pow(fVer / FbL(legVer), 2) + Math.Pow(fHor / FbL(legHor), 2));
@@ -151,14 +161,14 @@ public static class AngleCleatChecks
 
         // ---- Beam web at the cleats: shear (net), block tearing when notched at the top
         double hN = sec.H - g.NotchTop - g.NotchBottom;
-        double vplN = hN * sec.Tw * fyW / (Math.Sqrt(3) * na.GammaM0);
-        yield return new CheckResult("Beam web, gross shear at the connection", "EN 1993-1-1 §6.2.6", "VRd = hN · tw · fy / (√3 · γM0)",
+        double vplN = hN * tWeb * fyW / (Math.Sqrt(3) * na.GammaM0);
+        yield return new CheckResult("Beam web, gross shear at the connection", "EN 1993-1-1 §6.2.6", "VRd = hN · (tw + td) · fy / (√3 · γM0)",
             $"hN = {hN:0} mm", v, vplN, "N");
-        yield return new CheckResult("Beam web, net shear at the bolts", "EN 1993-1-1 §6.2.6", "VRd = (hN − n·d0) · tw · fu / (√3 · γM2)",
-            $"{hN - n * d0:0} · {sec.Tw:0.#}", v, (hN - n * d0) * sec.Tw * fuW / (Math.Sqrt(3) * na.GammaM2), "N");
+        yield return new CheckResult("Beam web, net shear at the bolts", "EN 1993-1-1 §6.2.6", "VRd = (hN − n·d0) · (tw + td) · fu / (√3 · γM2)",
+            $"{hN - n * d0:0} · {tWeb:0.#}", v, (hN - n * d0) * tWeb * fuW / (Math.Sqrt(3) * na.GammaM2), "N");
         if (g.NotchTop > 0)
         {
-            double ant = (eBeam - 0.5 * d0) * sec.Tw, anv = (e1Web + (n - 1) * g.P1 - (n - 0.5) * d0) * sec.Tw;
+            double ant = (eBeam - 0.5 * d0) * tWeb, anv = (e1Web + (n - 1) * g.P1 - (n - 0.5) * d0) * tWeb;
             yield return new CheckResult("Beam web, block tearing (notched)", "EN 1993-1-8 §3.10.2 (3.10)",
                 "Veff,2,Rd = 0.5 · fu · Ant / γM2 + fy · Anv / (√3 · γM0)", $"Ant = {ant:0} mm², Anv = {anv:0} mm²",
                 v, 0.5 * fuW * ant / na.GammaM2 + fyW * anv / (Math.Sqrt(3) * na.GammaM0), "N");
@@ -168,10 +178,13 @@ public static class AngleCleatChecks
             // Notched section at the end of the notch, elastic, web reduced for high shear (§6.2.8)
             bool topN = g.NotchTop > 0, botN = g.NotchBottom > 0;
             var rects = new List<(double B, double H, double Y)>(); double y = 0;
+            double sw = 2 * g.NotchStiffenerOutstand + sec.Tw, ts = g.HasNotchStiffeners ? g.NotchStiffenerThickness : 0;
+            if (topN && ts > 0) { rects.Add((sw, ts, y)); y += ts; }
             if (!topN) { rects.Add((sec.B, sec.Tf, y)); y += sec.Tf; }
-            double webH = hN - (topN ? 0 : sec.Tf) - (botN ? 0 : sec.Tf);
+            double webH = hN - (topN ? ts : sec.Tf) - (botN ? ts : sec.Tf);
             double rho = v > 0.5 * vplN ? Math.Pow(2 * v / vplN - 1, 2) : 0;
-            rects.Add((sec.Tw * (1 - rho), webH, y)); y += webH;
+            rects.Add((tWeb * (1 - rho), webH, y)); y += webH;
+            if (botN && ts > 0) { rects.Add((sw, ts, y)); y += ts; }
             if (!botN) { rects.Add((sec.B, sec.Tf, y)); y += sec.Tf; }
             double area = rects.Sum(r => r.B * r.H), yc = rects.Sum(r => r.B * r.H * (r.Y + r.H / 2)) / area;
             double inertia = rects.Sum(r => r.B * Math.Pow(r.H, 3) / 12 + r.B * r.H * Math.Pow(r.Y + r.H / 2 - yc, 2));
@@ -179,6 +192,22 @@ public static class AngleCleatChecks
             yield return new CheckResult("Notched beam, bending at the notch", "EN 1993-1-1 §6.2.5, §6.2.8 (SCI P358)",
                 "V · (gap + notch length) ≤ fy · WN / γM0", $"WN = {w / 1e3:0.0}e3 mm³, lever = {lever:0} mm" + (rho > 0 ? $", ρ = {rho:0.###}" : ""),
                 v * lever, fyW * w / na.GammaM0, "N·mm");
+            if (ts > 0)
+            {
+                // stiffener flange force into the web over the shorter of notch length and the same length beyond it
+                double fSt = v * lever / (hN - ts);
+                var wst = new Welds.FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, ts), na);
+                double aSt = Math.Max(3, Math.Ceiling(0.5 * Math.Min(sec.Tw, ts)));
+                yield return wst.Simplified(fSt / Math.Max(2 * (g.NotchLength - 2 * aSt), 1), aSt) with { Name = $"Notch stiffener welds (a = {aSt:0})" };
+            }
+            if (g.WebDoublerThickness > 0)
+            {
+                double k = g.WebDoublerThickness / tWeb, ld = Math.Max(g.NotchLength - 8, 1);
+                double fPerMm = Math.Sqrt(Math.Pow(k * v / (2 * ld), 2) + Math.Pow(k * v * lever / (Math.Max(webH, 1) * ld), 2));
+                double aD = Math.Max(3, Math.Ceiling(0.5 * Math.Min(sec.Tw, g.WebDoublerThickness)));
+                var wd = new Welds.FilletWeld(mem.SecondarySteel, Math.Min(sec.Tw, g.WebDoublerThickness), na);
+                yield return wd.Simplified(fPerMm, aD) with { Name = $"Web doubler edge welds (a = {aD:0})" };
+            }
         }
 
         // ---- Support: local shear of the web (two planes through the bolt lines), or column flange
@@ -202,6 +231,7 @@ public static class AngleCleatDesigner
     }
 
     private static double Up5(double x) => Math.Ceiling(x / 5.0) * 5.0;
+    private static double hNotch(ISection s) => s.H;
 
     /// <summary>Lightest passing double angle cleat. Angles L70–L120, bolts 8.8 M16–M24, at least 2 rows.
     /// With no combinations only the detailing rules count (starting sizes).</summary>
@@ -235,15 +265,31 @@ public static class AngleCleatDesigner
                 {
                     double e1r = Math.Max(e1, Up5((0.6 * sec.H - (rows - 1) * p1) / 2));
                     if ((rows - 1) * p1 + 2 * e1r > bottom - top) e1r = e1;
-                    var g = new AngleCleatGeometry(ang, angleSteel, b, BoltGrade.G8_8, rows, p1, e1r, top, g1, g2, gap,
-                        notchTop, notchBottom, notchLen, secondaryTopDrop, supportIsColumnFlange);
-                    var d = Verify(mem, g, combos, na);
-                    double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
-                    if (u < fallbackU) { fallbackU = u; fallback = d; }
-                    if (!d.Passes) continue;
-                    double score = 2 * g.Lc * (2 * ang.Leg - ang.T) * ang.T + rows * 3 * 8_000 + Array.IndexOf(bolts, name) * 10_000;
-                    if (score < bestScore) { bestScore = score; best = d; }
-                    break;
+                    bool notched = notchTop > 0 || notchBottom > 0;
+                    double outstand = Math.Floor(((sec.B - sec.Tw) / 2 - 10) / 5) * 5;
+                    var options = notched
+                        ? (from td in new double[] { 0, 6, 8, 10 } from tst in new double[] { 0, 8, 10, 12 } select (tst, td)).ToArray()
+                        : new[] { (0.0, 0.0) };
+                    bool passed = false;
+                    foreach (var (tst, td) in options)
+                    {
+                        // stiffeners must leave the cleat room: top/bottom of the cleat clear of them
+                        double topS = notchTop > 0 && tst > 0 ? Math.Max(top, notchTop + tst + 5) : top;
+                        double botS = notchBottom > 0 && tst > 0 ? Math.Min(bottom, sec.H - notchBottom - tst - 5) : bottom;
+                        double e1s = (rows - 1) * p1 + 2 * e1r <= botS - topS ? e1r : e1;
+                        if ((rows - 1) * p1 + 2 * e1s > botS - topS) continue;
+                        var g = new AngleCleatGeometry(ang, angleSteel, b, BoltGrade.G8_8, rows, p1, e1s, topS, g1, g2, gap,
+                            notchTop, notchBottom, notchLen, secondaryTopDrop, supportIsColumnFlange, tst > 0 ? outstand : 0, tst, td);
+                        var d = Verify(mem, g, combos, na);
+                        double u = Math.Max(d.Outcome.Critical?.Utilization ?? 0, d.Detailing.Select(x => x.Utilization).DefaultIfEmpty(0).Max());
+                        if (u < fallbackU) { fallbackU = u; fallback = d; }
+                        if (!d.Passes) continue;
+                        double score = 2 * g.Lc * (2 * ang.Leg - ang.T) * ang.T + rows * 3 * 8_000 + Array.IndexOf(bolts, name) * 10_000
+                                       + (tst > 0 ? 40_000 + 2 * outstand * tst * notchLen * 2 : 0) + (td > 0 ? 40_000 + td * hNotch(sec) * notchLen * 2 : 0);
+                        if (score < bestScore) { bestScore = score; best = d; }
+                        passed = true; break;
+                    }
+                    if (passed) break;
                 }
             }
         }
