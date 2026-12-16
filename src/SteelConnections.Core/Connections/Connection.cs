@@ -67,7 +67,13 @@ public abstract class ConnectionCase
     public virtual IReadOnlyList<string> Warnings => Array.Empty<string>();
     public abstract ForceTable Forces { get; }
 
+    /// <summary>The lightest sizes that pass for the forces in the model.</summary>
     public abstract ConnectionDesign Design(NationalAnnex na);
+    /// <summary>
+    /// Usual sizes to start modelling from. They follow the spacing rules only: the forces are not looked at,
+    /// so they may well be too weak.
+    /// </summary>
+    public abstract IConnectionGeometry StartSizes(NationalAnnex na);
     public abstract ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na);
 
     /// <summary>Ribbon inputs for a geometry, and the geometry for the values of all those inputs.</summary>
@@ -100,6 +106,8 @@ public abstract class ConnectionDesign
     /// <summary>A member itself is overloaded: what and by how much. Empty if not.</summary>
     public virtual string MemberWarning => "";
     public virtual IReadOnlyList<string> Warnings => Array.Empty<string>();
+    /// <summary>The warnings that do not depend on results, shown before the calculation too.</summary>
+    public virtual IReadOnlyList<string> EarlyWarnings => Warnings;
     /// <summary>Short list of what is not checked, shown with every result.</summary>
     public abstract string NotChecked { get; }
     /// <summary>Limits of this type's calculation, for the report. Limits of the whole program are added there.</summary>

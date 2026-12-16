@@ -20,7 +20,7 @@ public static class BasePlateViews
         ("Detailing: anchor edge", Part.Anchors | Part.Plate), ("Detailing: anchors clear", Part.Anchors), ("Detailing: grout", Part.Grout),
         ("Base plate", Part.Plate), ("Base shear", Part.Anchors), ("Anchor tension", Part.Anchors), ("Column to base plate weld", Part.Weld),
     };
-    private static Part Failing(BasePlateDesign d) => d.Detailing.Concat(d.Outcome.Governing).Where(c => !c.Passes)
+    private static Part Failing(BasePlateDesign d) => d.Detailing.Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
 
     private const double ColumnShown = 160, AnchorShown = 150, ConcreteShown = 190, Around = 60;

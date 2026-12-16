@@ -13,7 +13,8 @@ namespace SteelConnections.RobotApp;
 
 /// <summary>
 /// Stays open beside Robot. Ribbon with all inputs on top, the connection on the left, the results on
-/// the right. Every change in the ribbon redraws the connection and repeats the checks.
+/// the right. Work goes in steps: read a node, choose a connection, set its sizes, calculate. A change in the
+/// ribbon redraws the connection. Only the Calculate button fills in results.
 /// </summary>
 public sealed class NodeForcesForm : Form
 {
@@ -24,14 +25,15 @@ public sealed class NodeForcesForm : Form
     private readonly DataGridView _all = Table();
     private readonly TabPage _allPage = new("All connections") { BackColor = SystemColors.Window };
     private readonly Label _allText = TextLine(SystemColors.ControlText), _saved = TextLine(Color.FromArgb(70, 76, 84));
-    private readonly Queue<int> _queue = new();   // nodes still to check or design
-    private readonly List<(NodeReport, double)> _designed = new();
+    private readonly Queue<int> _queue = new();   // nodes still to calculate or to propose sizes for
+    private readonly List<(NodeReport Report, double Mesh)> _done = new();
     private int _queued;
-    private bool _designing;
-    private readonly List<Button> _designAll = new();
+    private bool _proposing;
+    private readonly List<Button> _allNodes = new();
+    private Button _calculate = null!;
     private readonly Ribbon _ribbon = new();
     private readonly DesignInputs _inputs = new();
-    private readonly RibbonGroup _typeGroup = new("Connection"), _designGroup = new("Design");
+    private readonly RibbonGroup _typeGroup = new("Connection"), _calcGroup = new("Calculation"), _saveGroup = new("Model");
     private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
     private readonly Button _templates = new() { Text = "Templates...", Width = 145, FlatStyle = FlatStyle.System };
     private Control _page = null!;   // ribbon page that holds the input groups
@@ -77,7 +79,7 @@ public sealed class NodeForcesForm : Form
             _forces.Columns.Add(h, h);
         for (int i = 5; i < 11; i++) AlignRight(_forces, i);
 
-        foreach (string h in new[] { "Node", "Connection", "Result", "Used", "Most used check", "Sizes by", "Saved", "Sizes" }) _all.Columns.Add(h, h);
+        foreach (string h in new[] { "Node", "Connection", "Result", "Used", "Most used check", "Calculated", "Sizes by", "Saved", "Sizes" }) _all.Columns.Add(h, h);
         AlignRight(_all, 0); AlignRight(_all, 3);
         foreach (DataGridViewColumn c in _all.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
         _all.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Open((int)_all.Rows[e.RowIndex].Tag); };
@@ -92,7 +94,7 @@ public sealed class NodeForcesForm : Form
         _split.Panel2.Controls.AddRange(new Control[] { _tabs, _design, _warnings, _saved, _title });
         Controls.AddRange(new Control[] { _split, _status, _ribbon });
 
-        _inputs.Edited += values => { StopFem(); _report.Check(values); ShowDesign(); SaveSoon(); };
+        _inputs.Edited += values => { StopFem(); _report.Change(values); ShowDesign(); SaveSoon(); };
         _saving.Tick += (_, _) => SaveNow();
         _work.Tick += (_, _) => NextNode();
         _mesh.SelectedIndexChanged += (_, _) => { if (!_loading) SaveSoon(); };
@@ -107,24 +109,27 @@ public sealed class NodeForcesForm : Form
 
     private void BuildRibbon()
     {
-        Button Export() { var b = RibbonGroup.Button("Export PDF", Icons.Pdf, () => ExportPdf(_report.PdfFileName(), _report.ExportPdf)); _exports.Add(b); return b; }
+        Button Export() { var b = RibbonGroup.Button("Export PDF", Icons.Pdf, ExportReport); _exports.Add(b); return b; }
         Button ExportFem() { var b = RibbonGroup.Button("FEM report", Icons.Pdf, () => ExportPdf(_report.FemPdfFileName(), _report.ExportFemPdf)); b.Enabled = false; _femExports.Add(b); return b; }
         Button Run() { var b = RibbonGroup.Button("Run FEM", Icons.Fem, RunFem); _runs.Add(b); return b; }
         Button Stop() { var b = RibbonGroup.Button("Stop", Icons.Stop, StopFem); b.Enabled = false; _stops.Add(b); return b; }
         RibbonGroup Node() => new RibbonGroup("Node").Big(RibbonGroup.Button("Read node", Icons.Node, Reload)).Done();
         RibbonGroup All()
         {
-            var design = RibbonGroup.Button("Design all", Icons.Node, DesignAll); _designAll.Add(design);
-            var check = RibbonGroup.Button("Check all", Icons.All, CheckAll); _designAll.Add(check);
-            return new RibbonGroup("All nodes").Big(check).Big(design).Done();
+            var calculate = RibbonGroup.Button("Calculate all", Icons.All, CalculateAll); _allNodes.Add(calculate);
+            var propose = RibbonGroup.Button("Propose all", Icons.Node, ProposeAll); _allNodes.Add(propose);
+            return new RibbonGroup("All nodes").Big(calculate).Big(propose).Done();
         }
 
         _scale.Items.AddRange(new object[] { "Auto", "× 1", "× 5", "× 10", "× 20", "× 50" });
         _scale.SelectedIndex = 0;
         _mesh.Items.AddRange(Meshes.Select(m => (object)m.Name).ToArray());
         _mesh.SelectedIndex = 0;
+        _calculate = RibbonGroup.Button("Calculate", Icons.Calculate, Calculate);
+        // Calculate comes before the sizes, so that it keeps its place whatever the number of inputs.
         _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Wide(_templates).Done(),
-            _designGroup.Big(RibbonGroup.Button("Design again", Icons.Reset, DesignAgain)).Big(RibbonGroup.Button("Save", Icons.Save, SaveClicked)).Done(),
+            _calcGroup.Big(_calculate).Big(RibbonGroup.Button("Propose sizes", Icons.Reset, ProposeSizes)).Done(),
+            _saveGroup.Big(RibbonGroup.Button("Save", Icons.Save, SaveClicked)).Done(),
             All());
         _ribbon.AddPage("FEM", Node(), new RibbonGroup("Calculation").Big(Run()).Big(Stop()).Done(),
             new RibbonGroup("Load combination").Wide(_case).Field("Mesh", _mesh).Done(),
@@ -162,7 +167,7 @@ public sealed class NodeForcesForm : Form
         if (Array.FindIndex(Meshes, m => m.Size == report.Saved?.FemMesh) is >= 0 and int mesh) _mesh.SelectedIndex = mesh;
         _type.Items.Clear();
         _type.Items.AddRange(_report.Cases.Select(c => (object)c.Name).ToArray());
-        if (_type.Items.Count > 0) _type.SelectedIndex = Math.Max(0, _report.Cases.ToList().IndexOf(_report.Design!.Case));
+        _type.SelectedIndex = _report.Design is null ? -1 : _report.Cases.ToList().IndexOf(_report.Design.Case);
         _loading = false;
         ShowType();
 
@@ -170,8 +175,8 @@ public sealed class NodeForcesForm : Form
         foreach (var r in _report.Rows)
             _forces.Rows.Add(new object[] { r.Bar, r.End, r.Section, r.Material, r.Forces.CaseName }.Concat(NodeReport.Values(r.Forces)).ToArray());
         _forces.ClearSelection();
-        _tabs.SelectedTab = _report.Design is null ? _forcesPage : _checksPage;
-        SaveNow();   // a new proposal is kept too
+        _tabs.SelectedTab = _forcesPage;
+        SaveNow();
     }
 
     private void ChooseType()
@@ -207,7 +212,7 @@ public sealed class NodeForcesForm : Form
     {
         _title.Text = _report.Node is null && _report.NotCalculated == "" ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
         FillInputs();
-        foreach (var g in _inputs.Groups.Concat(new[] { _designGroup })) g.Enabled = _report.Design != null;
+        foreach (var g in new[] { _calcGroup, _saveGroup }) g.Enabled = _report.Design != null;
         _type.Enabled = _report.Cases.Count > 0;
         _case.Items.Clear();
         _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
@@ -217,23 +222,32 @@ public sealed class NodeForcesForm : Form
 
     private void FillInputs()
     {
-        if (_report.Design is not { } d) return;
         var old = _inputs.Groups;
-        if (!_inputs.Fill(d.Case.Fields(d.Geometry))) return;
+        if (!_inputs.Fill(_report.Design is { } d ? d.Case.Fields(d.Geometry) : new InputField[0])) return;
         _page.SuspendLayout();
         foreach (var g in old) g.Dispose();   // also takes it off the page
-        int at = _page.Controls.GetChildIndex(_typeGroup);
+        int at = _page.Controls.GetChildIndex(_calcGroup);
         foreach (var g in _inputs.Groups) { _page.Controls.Add(g); _page.Controls.SetChildIndex(g, ++at); }
         _page.ResumeLayout();
     }
 
-    private void DesignAgain()
+    private void ProposeSizes()
     {
         StopFem();
-        _report.DesignAgain();
+        _report.ProposeSizes();
         FillInputs();
         ShowDesign();
         SaveSoon();
+    }
+
+    private void Calculate()
+    {
+        if (_report.Design is null) return;
+        _report.Calculate();
+        ShowDesign();
+        if (_running is null && _report.Fem is null && _case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
+        _tabs.SelectedTab = _checksPage;
+        SaveNow();
     }
 
     // ---- saved connections
@@ -245,7 +259,7 @@ public sealed class NodeForcesForm : Form
         _saving.Stop();
         _model.Save(new[] { (_report, Meshes[_mesh.SelectedIndex].Size) });
         ShowSaved();
-        if (_report.Node is { } node && _report.Saved != null && _report.Design != null) ListRow(node, _report);
+        if (_report.Node is { } node && _report.Saved != null && _report.Design != null) ListRow(node, _report.ListCells(node));
     }
 
     private void SaveClicked()
@@ -262,22 +276,28 @@ public sealed class NodeForcesForm : Form
         _saved.ForeColor = _model.Problem != "" ? Color.Firebrick : Color.FromArgb(70, 76, 84);
     }
 
-    /// <summary>Lists what is in the file, then checks it node by node with the forces in Robot.</summary>
+    /// <summary>Lists what is in the file, with the result of the last calculation.</summary>
     private void ListSaved()
     {
         var saved = _model.AllSaved();
         ShowSaved();
         _all.Rows.Clear();
-        foreach (var s in saved)
-            _all.Rows[_all.Rows.Add(s.Node, s.Connection, "...", "", "", s.Edited ? "user" : "program", NodeReport.When(s), "")].Tag = s.Node;
+        foreach (var s in saved) ListRow(s.Node, NodeReport.ListCells(s));
         _all.ClearSelection();
-        Work(saved.Select(s => s.Node), false);
+        ListText();
     }
 
-    private void CheckAll() { SaveNow(); ListSaved(); _tabs.SelectedTab = _allPage; }
+    /// <summary>Calculates every saved connection with the forces that are in Robot now. The sizes stay as they are.</summary>
+    private void CalculateAll()
+    {
+        SaveNow();
+        ListSaved();
+        _tabs.SelectedTab = _allPage;
+        Work(_all.Rows.Cast<DataGridViewRow>().Select(r => (int)r.Tag).ToList(), false);
+    }
 
-    /// <summary>Proposes a connection at every node that has none saved, and saves them.</summary>
-    private void DesignAll()
+    /// <summary>Proposes a connection at every node that has none saved, and saves them. They are not calculated yet.</summary>
+    private void ProposeAll()
     {
         SaveNow();
         var have = new HashSet<int>(_model.AllSaved().Select(s => s.Node));
@@ -287,12 +307,12 @@ public sealed class NodeForcesForm : Form
     }
 
     /// <summary>One node per tick of the timer, so that the window and Robot keep working.</summary>
-    private void Work(IEnumerable<int> nodes, bool design)
+    private void Work(IEnumerable<int> nodes, bool propose)
     {
-        _queue.Clear(); _designed.Clear();
+        _queue.Clear(); _done.Clear();
         foreach (int n in nodes) _queue.Enqueue(n);
-        (_queued, _designing) = (_queue.Count, design);
-        foreach (var b in _designAll) b.Enabled = _queue.Count == 0;
+        (_queued, _proposing) = (_queue.Count, propose);
+        foreach (var b in _allNodes) b.Enabled = _queue.Count == 0;
         if (_queue.Count == 0) ListText(); else _work.Start();
     }
 
@@ -302,24 +322,36 @@ public sealed class NodeForcesForm : Form
         if (_queue.Count > 0)
         {
             int node = _queue.Dequeue();
-            Set(_allText, $"{(_designing ? "Designing" : "Checking")} node {node}, {_queued - _queue.Count} of {_queued}...");
+            Set(_allText, $"{(_proposing ? "Proposing sizes for" : "Calculating")} node {node}, {_queued - _queue.Count} of {_queued}...");
             var report = _model.Read(node, log: false);
             if (IsDisposed) return;
-            if (!_designing) ListRow(node, report);
-            else if (report.Design != null) _designed.Add((report, Meshes[0].Size));
+            if (_proposing) report.ProposeBest(); else report.Calculate();
+            if (report.Design != null) _done.Add((report, report.Saved?.FemMesh ?? Meshes[0].Size));
+            else if (!_proposing) ListRow(node, report.ListCells(node));
             if (_queue.Count > 0) { _work.Start(); return; }
         }
-        if (_designing)
+        _model.Save(_done);
+        NodeReport? shown = null;   // the node on screen, read again
+        foreach (var (report, _) in _done.Where(d => d.Report.Saved != null))
         {
-            _model.Save(_designed);
-            ShowSaved();
-            foreach (var (report, _) in _designed.Where(d => d.Item1.Saved != null)) ListRow(report.Node!.Value, report);
+            ListRow(report.Node!.Value, report.ListCells(report.Node.Value));
+            if (report.Node != _report.Node || !report.Saved!.SameSizes(_report.Saved)) continue;
+            _report.WasSaved(report.Saved);
+            if (_running is null && _report.Fem is null) shown = report;
         }
-        foreach (var b in _designAll) b.Enabled = true;
+        _done.Clear();
+        if (shown != null)
+        {
+            var tab = _tabs.SelectedTab;
+            Show(shown);
+            _tabs.SelectedTab = tab;
+        }
+        else ShowDesign();
+        foreach (var b in _allNodes) b.Enabled = true;
         ListText();
     }
 
-    private void ListRow(int node, NodeReport r)
+    private void ListRow(int node, string[] cells)
     {
         var rows = _all.Rows.Cast<DataGridViewRow>().ToList();
         var row = rows.FirstOrDefault(x => (int)x.Tag == node);
@@ -330,35 +362,43 @@ public sealed class NodeForcesForm : Form
             row = _all.Rows[at];
             row.Tag = node;
         }
-        var cells = r.ListCells(node);
         row.SetValues(cells.Cast<object>().ToArray());
-        row.DefaultCellStyle.ForeColor = cells[2] == "OK" ? SystemColors.ControlText : Color.Firebrick;
+        row.DefaultCellStyle.ForeColor = cells[2] == "OK" ? SystemColors.ControlText : cells[2] == NodeReport.NoResult ? SystemColors.GrayText : Color.Firebrick;
     }
 
     private void ListText()
     {
-        int all = _all.Rows.Count, ok = _all.Rows.Cast<DataGridViewRow>().Count(r => (string)r.Cells[2].Value == "OK");
-        Set(_allText, all == 0 ? "No connections are saved for this model yet. They are saved as soon as you read a node. Design all does every node at once."
-            : $"{all} saved connections. Pass: {ok}. Need attention: {all - ok}. Double-click a row to open it.");
+        int Count(string result) => _all.Rows.Cast<DataGridViewRow>().Count(r => (string)r.Cells[2].Value == result);
+        int all = _all.Rows.Count, ok = Count("OK"), open = Count(NodeReport.NoResult);
+        Set(_allText, all == 0 ? "No connections are saved for this model yet. A connection is saved as soon as you choose one at a node. Propose all does that for every node at once."
+            : $"{all} saved connections. Pass: {ok}. Not calculated: {open}. Need attention: {all - ok - open}. Results are from the last calculation: click Calculate all to use the forces in Robot now. Double-click a row to open it.");
     }
 
     /// <summary>Everything that changes when the user edits the connection.</summary>
     private void ShowDesign()
     {
-        Set(_warnings, string.Join(Environment.NewLine, new[] { _report.Design?.MemberWarning ?? "" }.Concat(_report.Warnings).Where(w => w != "")));
+        Set(_warnings, string.Join(Environment.NewLine, new[] { _report.UpToDate ? _report.Design!.MemberWarning : "" }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
-        _design.ForeColor = _report.Design is not { } d || !d.Passes || d.Missing != "" ? Color.Firebrick : Color.DarkGreen;
+        _design.ForeColor = _report.NotCalculated != "" ? Color.Firebrick : _report.Design is not { } d ? SystemColors.ControlText : !_report.UpToDate ? Color.FromArgb(165, 90, 0)
+            : !d.Passes || d.Missing != "" ? Color.Firebrick : Color.DarkGreen;
+        _calculate.BackColor = _report.Design != null && !_report.UpToDate ? Color.FromArgb(255, 226, 170) : Color.Transparent;   // the next step
         foreach (var b in _exports) b.Enabled = _report.Design != null;
         Busy(_running != null);
         Status("", false);
 
         _checks.Rows.Clear();
         foreach (var (cells, passes) in _report.CheckRows()) AddRow(_checks, cells, passes);
+        if (!_report.UpToDate) foreach (DataGridViewRow r in _checks.Rows) r.DefaultCellStyle.ForeColor = Color.Silver;   // of other sizes
         _checks.ClearSelection();
         ShowSaved();
         var pages = _report.Design is null ? new[] { _forcesPage, _allPage } : new[] { _checksPage, _femPage, _forcesPage, _allPage };
-        if (!pages.SequenceEqual(_tabs.TabPages.Cast<TabPage>())) { _tabs.TabPages.Clear(); _tabs.TabPages.AddRange(pages); }
-        _drawing.ShowDesign(_report.Design);
+        if (!pages.SequenceEqual(_tabs.TabPages.Cast<TabPage>()))
+        {
+            var shown = _tabs.SelectedTab;
+            _tabs.TabPages.Clear(); _tabs.TabPages.AddRange(pages);
+            _tabs.SelectedTab = pages.Contains(shown) ? shown : _forcesPage;
+        }
+        _drawing.ShowDesign(_report.Design, !_report.UpToDate, _report.NotCalculated != "" ? "Not calculated" : _report.Cases.Count > 0 ? "Choose a connection at the top: in the list, or with Templates..." : "");
         ShowFemTable();
         ShowFem();
     }
@@ -433,6 +473,18 @@ public sealed class NodeForcesForm : Form
     }
 
     // ---- report
+
+    /// <summary>The report always belongs to the sizes on screen.</summary>
+    private void ExportReport()
+    {
+        if (_report.Design is null) return;
+        if (!_report.UpToDate)
+        {
+            if (MessageBox.Show(this, "The connection is not calculated with these sizes. Calculate it now and make the report?", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            Calculate();
+        }
+        ExportPdf(_report.PdfFileName(), _report.ExportPdf);
+    }
 
     private void ExportPdf(string name, Action<string> save)
     {

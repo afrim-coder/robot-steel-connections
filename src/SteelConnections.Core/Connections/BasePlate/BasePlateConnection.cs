@@ -67,6 +67,7 @@ public sealed class BasePlateCase : ConnectionCase
         ColumnForces.Select(f => (IReadOnlyList<string>)new[] { f.CaseName, K(f.N), K(f.Vx), K(f.Vy), M(f.My), M(f.Mx) }).ToList());
 
     public override ConnectionDesign Design(NationalAnnex na) => new BasePlateResult(this, BasePlateDesigner.Design(Members, ColumnForces, na), na);
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => BasePlateDesigner.Design(Members, Array.Empty<BasePlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new BasePlateResult(this, BasePlateDesigner.Verify(Members, (BasePlateGeometry)geometry, ColumnForces, na), na);
 
@@ -110,6 +111,7 @@ public sealed class BasePlateResult : ConnectionDesign
     public override IReadOnlyList<CheckResult> Detailing => Design.Detailing;
     public override IReadOnlyList<CheckResult> Governing => Design.Outcome.Governing;
     public override IReadOnlyList<string> Warnings => Design.Warnings;
+    public override IReadOnlyList<string> EarlyWarnings => Array.Empty<string>();   // all of them come from the forces
 
     private bool SizeKnown => Design.Geometry is { FoundationL: not null, FoundationB: not null };
 

@@ -23,6 +23,8 @@ public sealed class DrawingPanel : Control
     };
 
     private ConnectionDesign? _design;
+    private bool _fitOnly;
+    private string _hint = "";
     private IReadOnlyList<Core.Drawing.View> _flat = new Core.Drawing.View[0];
     private double _yaw = 35, _pitch = 18;
     private int _enlarged = -1;
@@ -40,11 +42,13 @@ public sealed class DrawingPanel : Control
         Dock = DockStyle.Fill;
     }
 
-    public void ShowDesign(ConnectionDesign? design)
+    /// <param name="fitOnly">Not calculated: show in red only what does not fit, not what is too weak.</param>
+    /// <param name="hint">Text to show when there is no connection to draw.</param>
+    public void ShowDesign(ConnectionDesign? design, bool fitOnly, string hint)
     {
-        _design = design;
+        (_design, _fitOnly, _hint) = (design, fitOnly, hint);
         int before = _flat.Count;
-        _flat = design?.Views() ?? new Core.Drawing.View[0];
+        _flat = design is null ? new Core.Drawing.View[0] : FailedParts.Draw(fitOnly, design.Views);
         if (_flat.Count != before) _enlarged = -1;
         Invalidate();
     }
@@ -64,7 +68,7 @@ public sealed class DrawingPanel : Control
     private ((CapPlateFemResult, FemMap, double, double, double, int, bool, bool) For, Core.Drawing.View View)? _drawn;
     private Core.Drawing.View View3D(Rectangle cell)
     {
-        if (_fem is null) return _design!.View3D(_yaw, _pitch);
+        if (_fem is null) return FailedParts.Draw(_fitOnly, () => _design!.View3D(_yaw, _pitch));
         var key = (_fem, _map, _yaw, _pitch, _scale, Math.Max(cell.Width, 200), _drag != null, _smooth);
         if (_drawn?.For != key) _drawn = (key, FemPlot.Create(_fem, _map, _yaw, _pitch, _scale, key.Item6, key.Item7, _smooth));
         return _drawn!.Value.View;
@@ -82,7 +86,11 @@ public sealed class DrawingPanel : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (_design is null) return;
+        if (_design is null)
+        {
+            TextRenderer.DrawText(e.Graphics, _hint, Font, ClientRectangle, Color.FromArgb(110, 116, 125), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            return;
+        }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         for (int i = 0; i <= Solid; i++)

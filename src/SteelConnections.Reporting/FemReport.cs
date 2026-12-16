@@ -67,7 +67,7 @@ public static class FemReport
         Pair("Load combination", f.CaseName); Pair("Connection", d.Geometry.Describe());
         Pair("Code", "EN 1993-1-5 Annex C (FEM), EN 1993-1-8 (bolts)"); Pair("National annex", $"{d.Annex.Name}: {d.Annex.Reference}");
         Pair("Date", info.Date.ToString("yyyy-MM-dd HH:mm")); Pair("Prepared by", info.PreparedBy);
-        Pair("Sizes", info.EditedByUser ? "Changed by the user" : "Proposed by the program"); if (info.Saved != "") Pair("Connection file", info.Saved);
+        Pair("Sizes", info.EditedByUser ? "Set by the user" : "Proposed by the program"); if (info.Saved != "") Pair("Connection file", info.Saved);
         Pair("Robot version", info.RobotVersion); Pair("Plugin version", info.PluginVersion);
         s.AddParagraph();
 

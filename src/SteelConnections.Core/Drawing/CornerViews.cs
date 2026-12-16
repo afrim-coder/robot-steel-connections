@@ -28,7 +28,7 @@ internal static class CornerViews
 
     private static View FirstBeam(CapPlateDesign cap, HeaderPlateDesign head)
     {
-        var (g, bad) = (head.Geometry, head.Detailing.Concat(head.Outcome.Governing).Any(c => !c.Passes));
+        var (g, bad) = (head.Geometry, head.Detailing.Concat(FailedParts.Strength(head.Outcome.Governing)).Any(c => !c.Passes));
         var v = new ViewBuilder();
         CapPlateViews.BeamSide(v, cap, CapPlateViews.Half(cap), CapPlateParts.Failing(cap), 0);
         CapPlateViews.ColumnSide(v, cap, CapPlateViews.Half(cap));

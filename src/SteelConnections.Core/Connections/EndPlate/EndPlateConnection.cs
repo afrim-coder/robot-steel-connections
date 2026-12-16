@@ -122,6 +122,7 @@ public sealed class EndPlateCase : ConnectionCase
     }
 
     public override ConnectionDesign Design(NationalAnnex na) => Verify(EndPlateSizes.From(EndPlateDesigner.Design(Members, EndForces, na).Geometry, Members.Beam), na);
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => EndPlateSizes.From(EndPlateDesigner.Design(Members, Array.Empty<EndPlateForces>(), na).Geometry, Members.Beam);
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na)
     {
         var sizes = (EndPlateSizes)geometry;
@@ -231,7 +232,7 @@ public sealed class EndPlateResult : ConnectionDesign
     {
         get
         {
-            var (g, m, list) = (Design.Geometry, Design.Members, new List<string>());
+            var list = new List<string>();
             foreach (var b in _case.Joint.Beams.Where(b => !b.Released && b.Length > 0))
             {
                 var (rigid, _) = Limits(b.Length);
@@ -245,6 +246,14 @@ public sealed class EndPlateResult : ConnectionDesign
                 else if (cls != "rigid")
                     list.Add($"Robot takes the end of beam {b.Bar} as fully rigid, but this connection is {cls}: {Unit(Stiffness)}, rigid needs {Unit(rigid)}. The real moments differ from Robot's. Make the connection stiffer, or give the bar end in Robot an elastic stiffness of {sj} and calculate again.");
             }
+            return list.Concat(EarlyWarnings).ToList();
+        }
+    }
+    public override IReadOnlyList<string> EarlyWarnings
+    {
+        get
+        {
+            var (g, m, list) = (Design.Geometry, Design.Members, new List<string>());
             if (g.Bp > m.Column.B + 0.5) list.Add($"The end plate ({g.Bp:0} mm) is wider than the column flange ({m.Column.B:0} mm).");
             if (Math.Max(m.Beam.B, m.Column.B) / 2 < g.W / 2 + g.Bolt.Dm / 2) list.Add("The bolts are too far out for the column flange.");
             return list;

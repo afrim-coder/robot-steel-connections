@@ -22,7 +22,7 @@ public static class FinPlateViews
         ("Bolt group", Part.Bolts), ("Bearing, fin plate", Part.Plate), ("Bearing, secondary", Part.Secondary),
         ("Fin plate to primary", Part.Weld), ("Extended plate", Part.Weld), ("Fin plate", Part.Plate), ("Secondary", Part.Secondary), ("Primary", Part.Primary),
     };
-    private static Part Failing(FinPlateDesign d) => d.Detailing.Concat(d.Outcome.Governing).Where(c => !c.Passes)
+    private static Part Failing(FinPlateDesign d) => d.Detailing.Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
 
     /// <summary>Where the beam that ends here starts.</summary>

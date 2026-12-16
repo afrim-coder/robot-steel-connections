@@ -38,6 +38,7 @@ public sealed class FinPlateCase : BeamIntoBeamCase
     protected override string ForceNote => "The fin plate is designed for V and for tension N.";
 
     public override ConnectionDesign Design(NationalAnnex na) => new FinPlateResult(this, FinPlateDesigner.Design(Members, EndForces, na), na);
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => FinPlateDesigner.Design(Members, Array.Empty<FinPlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new FinPlateResult(this, FinPlateDesigner.Verify(Members, (FinPlateGeometry)geometry, EndForces, na), na);
 
@@ -88,6 +89,7 @@ public sealed class FinPlateResult : ConnectionDesign
     public override IReadOnlyList<CheckResult> Governing => Design.Outcome.Governing.Where(c => !double.IsInfinity(c.Rd)).ToList();
 
     public override IReadOnlyList<string> Warnings => WeakWeb().Concat(Twist()).ToList();
+    public override IReadOnlyList<string> EarlyWarnings => Array.Empty<string>();   // all of them come from the forces
 
     private IEnumerable<string> Twist() => Design.Outcome.Governing.Where(c => double.IsInfinity(c.Rd)).Select(c =>
         BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, c.Ed));

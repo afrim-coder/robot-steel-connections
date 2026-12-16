@@ -181,6 +181,13 @@ internal static class Icons
         using var p = new Pen(Blue, 3) { CustomEndCap = new AdjustableArrowCap(3, 3) };
         g.DrawArc(p, 6, 6, 20, 20, 20, -290);
     });
+    public static Bitmap Calculate => Draw(g =>
+    {
+        using var p = new Pen(Grey, 1.5f); using var b = new SolidBrush(Blue);
+        g.FillRectangle(Brushes.White, 6, 2, 20, 28); g.DrawRectangle(p, 6, 2, 20, 28);
+        g.FillRectangle(b, 9, 5, 14, 6);
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g.FillRectangle(i == 2 && j == 2 ? Brushes.OrangeRed : Brushes.DimGray, 9 + 5 * i, 14 + 5 * j, 4, 4);
+    });
     public static Bitmap Fem => Draw(g =>
     {
         var colours = new[] { Color.FromArgb(50, 90, 200), Color.FromArgb(50, 185, 190), Color.FromArgb(245, 205, 60), Color.FromArgb(220, 60, 45) };

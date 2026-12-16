@@ -15,8 +15,8 @@ public sealed record SavedBar(
     [property: DataMember(Name = "material", Order = 2)] string Material);
 
 /// <summary>
-/// One connection as it is kept beside the Robot model: the type and the sizes, not the results.
-/// The checks are repeated with the forces in Robot every time it is opened.
+/// One connection as it is kept beside the Robot model: the type and the sizes, calculated or not, and how
+/// the last calculation ended. The checks themselves are repeated with the forces in Robot.
 /// </summary>
 [DataContract]
 public sealed class SavedConnection
@@ -36,6 +36,15 @@ public sealed class SavedConnection
     [DataMember(Name = "saved", Order = 7)] public string SavedText { get; set; } = "";
     [DataMember(Name = "savedBy", Order = 8)] public string SavedBy { get; set; } = "";
     [DataMember(Name = "plugin", Order = 9)] public string Plugin { get; set; } = "";
+    /// <summary>The sizes in words, for the list of connections.</summary>
+    [DataMember(Name = "sizes", Order = 10)] public string? Sizes { get; set; }
+    /// <summary>How the last calculation of these sizes ended, e.g. "OK" or "FAILS". Null if they were not calculated.</summary>
+    [DataMember(Name = "result", Order = 11)] public string? Result { get; set; }
+    /// <summary>Highest utilization in that calculation.</summary>
+    [DataMember(Name = "used", Order = 12)] public double Used { get; set; }
+    /// <summary>The most used check, or what is wrong.</summary>
+    [DataMember(Name = "check", Order = 13)] public string? Check { get; set; }
+    [DataMember(Name = "calculated", Order = 14)] public string? CalculatedText { get; set; }
 
     public DateTime? SavedAt => DateTime.TryParse(SavedText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) ? t : null;
 
@@ -43,15 +52,21 @@ public sealed class SavedConnection
     {
         Node = node, Connection = design.Case.Name, Title = design.Case.Title, Edited = edited, FemMesh = femMesh,
         Values = design.Case.Fields(design.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!),
-        Bars = BarsOf(members), SavedText = now.ToString("yyyy-MM-ddTHH:mm:ss"), SavedBy = user, Plugin = plugin,
+        Sizes = design.Geometry.Describe(), Bars = BarsOf(members), SavedText = now.ToString("yyyy-MM-ddTHH:mm:ss"), SavedBy = user, Plugin = plugin,
     };
 
     /// <summary>The bars of a joint, each once.</summary>
     public static List<SavedBar> BarsOf(IEnumerable<JointMember> members) =>
         members.Select(m => new SavedBar(m.Bar, m.Section.Name, m.Material)).Distinct().OrderBy(b => b.Bar).ToList();
 
-    /// <summary>The same connection, whenever and by whomever it was saved.</summary>
-    public bool SameAs(SavedConnection? o) => o != null && (Node, Connection, Title, Edited, FemMesh) == (o.Node, o.Connection, o.Title, o.Edited, o.FemMesh)
+    /// <summary>Keeps the result of the last calculation. Only for the same sizes.</summary>
+    public void TakeResult(SavedConnection o) => (Result, Used, Check, CalculatedText) = (o.Result, o.Used, o.Check, o.CalculatedText);
+
+    /// <summary>The same connection with the same result, whenever and by whomever it was saved.</summary>
+    public bool SameAs(SavedConnection? o) => o != null && (Edited, FemMesh, Result, CalculatedText) == (o.Edited, o.FemMesh, o.Result, o.CalculatedText) && SameSizes(o);
+
+    /// <summary>The same connection of the same bars with the same sizes.</summary>
+    public bool SameSizes(SavedConnection? o) => o != null && (Node, Connection, Title) == (o.Node, o.Connection, o.Title)
         && Bars.SequenceEqual(o.Bars) && Values.Count == o.Values.Count && Values.All(v => o.Values.TryGetValue(v.Key, out var other) && Equals(Plain(v.Value), Plain(other)));
 
     /// <summary>Finds this connection among those that fit the joint now. Null, with the reason, if it does not fit any more.</summary>

@@ -51,6 +51,7 @@ public sealed class StackedColumnCase : ConnectionCase
 
     private double? End => Below.IsBeamEnd ? Math.Max(Below.AssumedEnd, Above.AssumedEnd) : null;
 
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => new StackedGeometry(Below.StartPlate(na, End), Above.StartPlate(na, End));
     public override ConnectionDesign Design(NationalAnnex na)
     {
         CapPlateDesign One(CapPlateCase c) => CapPlateDesigner.Design(c.Input.Members, c.Input.Forces, na, beamEndDistance: End, skewDeg: c.Input.SkewDeg);

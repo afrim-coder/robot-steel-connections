@@ -63,6 +63,7 @@ public sealed class FlangePlateCase : BeamIntoBeamCase
         EndForces.Select(f => (IReadOnlyList<string>)new[] { f.CaseName, K(f.V), K(f.N), M(f.M), M(f.MOther) }).ToList());
 
     public override ConnectionDesign Design(NationalAnnex na) => new FlangePlateResult(this, FlangePlateDesigner.Design(Members, EndForces, na), na);
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => FlangePlateDesigner.Design(Members, Array.Empty<FlangePlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new FlangePlateResult(this, FlangePlateDesigner.Verify(Members, (FlangePlateGeometry)geometry, EndForces, na), na);
 

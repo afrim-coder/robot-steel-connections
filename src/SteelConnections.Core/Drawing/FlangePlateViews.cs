@@ -14,7 +14,7 @@ internal static class FlangePlateViews
     private sealed record Bad(bool Plate, bool Bolts, bool Flange);
     private static Bad Failing(FlangePlateResult r)
     {
-        var names = r.Detailing.Concat(r.Governing).Where(c => !c.Passes).Select(c => c.Name).ToList();
+        var names = r.Detailing.Concat(FailedParts.Strength(r.Governing)).Where(c => !c.Passes).Select(c => c.Name).ToList();
         bool Any(params string[] starts) => names.Any(n => starts.Any(s => n.StartsWith(s, StringComparison.Ordinal)));
         return new(Any("Flange plate", "Bearing on the flange plate", "Detailing: plate"), Any("Flange bolts", "Detailing: pitch", "Detailing: gauge", "Detailing: nuts", "Detailing: first"),
             Any("Secondary flange", "Bearing on the secondary", "Detailing: flange", "Beam bending"));

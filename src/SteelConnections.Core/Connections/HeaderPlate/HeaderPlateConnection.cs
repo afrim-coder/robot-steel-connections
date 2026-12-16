@@ -41,6 +41,7 @@ public sealed class HeaderPlateCase : BeamIntoBeamCase
         .Select(f => $"{f.CaseName}: the beam pulls with {K(f.N)} kN. Bolts and plate are not checked for that.")).ToList();
 
     public override ConnectionDesign Design(NationalAnnex na) => new HeaderPlateResult(this, HeaderPlateDesigner.Design(Members, EndForces, na), na);
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => HeaderPlateDesigner.Design(Members, Array.Empty<HeaderPlateForces>(), na).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new HeaderPlateResult(this, HeaderPlateDesigner.Verify(Members, (HeaderPlateGeometry)geometry, EndForces, na), na);
 
@@ -88,6 +89,7 @@ public sealed class HeaderPlateResult : ConnectionDesign
 
     private bool Doubled => Design.Geometry.WebDoublerThickness > 0;
 
+    public override IReadOnlyList<string> EarlyWarnings => Array.Empty<string>();   // all of them come from the forces
     public override IReadOnlyList<string> Warnings => new[]
     {
         BeamIntoBeamCase.Twist(_case.Joint.Primary.Bar, _case.EndForces.Max(f => Math.Abs(f.V)) * (Design.Members.Primary.Tw / 2 + Design.Geometry.Tp)),

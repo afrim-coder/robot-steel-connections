@@ -22,7 +22,7 @@ public static class HeaderPlateViews
         ("Bolt group", Part.Bolts), ("Bearing on the end plate", Part.Plate), ("Bearing on the primary", Part.Primary), ("End plate", Part.Plate),
         ("Secondary web to end plate", Part.Weld), ("Secondary", Part.Secondary), ("Notched secondary", Part.Secondary), ("Notch stiffener", Part.Secondary), ("Primary", Part.Primary),
     };
-    private static Part Failing(HeaderPlateDesign d) => d.Detailing.Concat(d.Outcome.Governing).Where(c => !c.Passes)
+    private static Part Failing(HeaderPlateDesign d) => d.Detailing.Concat(FailedParts.Strength(d.Outcome.Governing)).Where(c => !c.Passes)
         .Aggregate(Part.None, (all, c) => all | Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault());
 
     public static IReadOnlyList<View> All(HeaderPlateDesign d) => new[] { Elevation(d), Front(d), Plan(d) };

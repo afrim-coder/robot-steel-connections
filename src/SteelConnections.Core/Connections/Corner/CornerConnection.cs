@@ -74,6 +74,8 @@ public sealed class CornerCase : ConnectionCase
         Cap.Forces.Columns.Take(6).Concat(new[] { $"Beam {First.Bar} M (kNm)", $"Beam {First.Bar} V (kN)", $"Beam {Second.Bar} V (kN)" }).ToList(),
         Cap.Forces.Rows.Zip(Header.EndForces, (row, f) => (IReadOnlyList<string>)row.Append(K(f.V)).ToList()).ToList());
 
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => new CornerGeometry(Cap.StartPlate(na, Cap.AssumedEnd),
+        HeaderPlateDesigner.Design(Header.Members, Array.Empty<HeaderPlateForces>(), na, primaryEndDistance: Cap.AssumedEnd).Geometry);
     public override ConnectionDesign Design(NationalAnnex na)
     {
         double end = Cap.AssumedEnd;

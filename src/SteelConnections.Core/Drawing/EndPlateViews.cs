@@ -24,7 +24,7 @@ internal static class EndPlateViews
     /// <summary>The moment check fails on what limits the rows.</summary>
     private static Part Limits(string why) => why.StartsWith("column", StringComparison.Ordinal) ? Part.Column : why.StartsWith("beam", StringComparison.Ordinal) ? Part.Beam : Part.Plate | Part.Bolts;
 
-    private static Part Failing(EndPlateResult r) => r.Detailing.Concat(r.Governing).Where(c => !c.Passes).Aggregate(Part.None, (all, c) => all
+    private static Part Failing(EndPlateResult r) => r.Detailing.Concat(FailedParts.Strength(r.Governing)).Where(c => !c.Passes).Aggregate(Part.None, (all, c) => all
         | (c.Name.StartsWith("Joint moment", StringComparison.Ordinal) || c.Name.StartsWith("Moment and axial", StringComparison.Ordinal) ? r.LimitedBy.Select(Limits).Aggregate(Part.None, (a, b) => a | b)
             : Map.Where(m => c.Name.StartsWith(m.Prefix, StringComparison.Ordinal)).Select(m => m.Part).FirstOrDefault()));
 

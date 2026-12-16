@@ -51,6 +51,9 @@ public sealed class CapPlateCase : ConnectionCase
 
     public override ConnectionDesign Design(NationalAnnex na) => new CapPlateResult(this, CapPlateDesigner.Design(Input.Members, Input.Forces, na,
         beamEndDistance: IsBeamEnd ? AssumedEnd : null, skewDeg: Input.SkewDeg));
+    public override IConnectionGeometry StartSizes(NationalAnnex na) => StartPlate(na, IsBeamEnd ? AssumedEnd : null);
+    internal CapPlateGeometry StartPlate(NationalAnnex na, double? end) =>
+        CapPlateDesigner.Design(Input.Members, Array.Empty<CapPlateForces>(), na, beamEndDistance: end, skewDeg: Input.SkewDeg).Geometry;
     public override ConnectionDesign Verify(IConnectionGeometry geometry, NationalAnnex na) =>
         new CapPlateResult(this, CapPlateDesigner.Verify(Input.Members, (CapPlateGeometry)geometry, Input.Forces, na));
 
