@@ -164,6 +164,7 @@ public static class PlatformTChecks
         foreach (var c in HeaderPlateChecks.Run(AsHeader(mem, g), g.EndPlate, f, na))
         {
             if (c.Name.StartsWith("Bearing on the primary web")) continue;   // the T flange has free edges: checked below
+            if (c.Name.StartsWith("Primary web, local shear")) continue;      // T flange height may differ from the end plate: below
             if (c.Name.StartsWith("Secondary web shear at the end plate") || c.Name.StartsWith("Secondary web to end plate welds")) continue;   // web part only, below
             yield return Relabel(c);
         }
@@ -176,6 +177,10 @@ public static class PlatformTChecks
             int nb = 2 * ep.Rows;
             yield return new CheckResult("Bearing on the T flange", "EN 1993-1-8 Table 3.4",
                 "VRd = n · Fb,Rd (end bolt values, T flange's own end and edge distances)", $"{nb} · {fb / 1e3:0.0} kN", Math.Abs(f.V), nb * fb, "N");
+            // T flange shear on the two vertical planes through the bolt columns, over the T flange's own height
+            double fyTf = g.TSteel.Fy(g.TFlange);
+            yield return new CheckResult("T flange, shear", "EN 1993-1-1 §6.2.6 (SCI P358)", "VRd = 2 · hT,flange · tf,T · fy / (√3 · γM0)",
+                $"2 · {g.TH:0} · {g.TFlange:0}", Math.Abs(f.V), 2 * g.TH * g.TFlange * fyTf / (Math.Sqrt(3) * na.GammaM0), "N");
             // Secondary web and its welds: only the part of the plate that lies on the web carries the shear
             var sec = mem.Secondary;
             double webTop = Math.Max(ep.PlateTopFromBeamTop, Math.Max(ep.NotchTop, sec.Tf + sec.R));
