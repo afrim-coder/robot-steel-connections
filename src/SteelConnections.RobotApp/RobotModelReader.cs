@@ -196,7 +196,7 @@ public sealed class RobotModelReader : IModelReader
         dx /= len; dy /= len; dz /= len;
         int toEnd = b.NodeIsStart ? 1 : -1;
         var (zx, zy) = LocalZ(bar, dx * toEnd, dy * toEnd, dz * toEnd);
-        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy, b.At, Released(bar, b));
+        return new JointMember(b.BarNumber, b.NodeIsStart, dx, dy, dz, Size(bar, b.Section), b.Material, forces, zx, zy, b.At, Released(bar, b), bar.Length * 1e3, Spring(bar, b));
     }
 
     /// <summary>The bar end at the node is released for bending about its local y axis.</summary>
@@ -205,6 +205,20 @@ public sealed class RobotModelReader : IModelReader
         if (b.Passes || bar.HasLabel(IRobotLabelType.I_LT_BAR_RELEASE) == 0) return false;
         return bar.GetLabel(IRobotLabelType.I_LT_BAR_RELEASE).Data is IRobotBarReleaseData data
             && (b.NodeIsStart ? data.StartNode : data.EndNode).RY == IRobotBarEndReleaseValue.I_BERV_STD;
+    }
+
+    /// <summary>Stiffness of an elastic bar end for bending about its local y axis, N·mm/rad. Null: not elastic. NaN: in a way that is not read.</summary>
+    private static double? Spring(IRobotBar bar, ConnectedBar b)
+    {
+        if (b.Passes || bar.HasLabel(IRobotLabelType.I_LT_BAR_RELEASE) == 0) return null;
+        if (bar.GetLabel(IRobotLabelType.I_LT_BAR_RELEASE).Data is not IRobotBarReleaseData data) return null;
+        var end = b.NodeIsStart ? data.StartNode : data.EndNode;
+        return end.RY switch
+        {
+            IRobotBarEndReleaseValue.I_BERV_NONE or IRobotBarEndReleaseValue.I_BERV_FIXED or IRobotBarEndReleaseValue.I_BERV_STD => null,
+            IRobotBarEndReleaseValue.I_BERV_ELASTIC => end.HY * 1e3,   // Robot: N·m/rad
+            _ => double.NaN,
+        };
     }
 
     /// <summary>

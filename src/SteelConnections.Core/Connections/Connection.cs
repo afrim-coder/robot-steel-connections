@@ -30,6 +30,7 @@ public static class ConnectionTypes
         new FinPlate.FinPlateType(),
         new HeaderPlate.HeaderPlateType(),
         new FlangePlate.FlangePlateType(),
+        new EndPlate.EndPlateType(),
     };
 }
 
@@ -107,6 +108,11 @@ public abstract class ConnectionDesign
     public abstract string Codes { get; }
     /// <summary>Members and parts for the report: name and dimensions.</summary>
     public abstract IReadOnlyList<(string Name, string Text)> Inputs { get; }
+
+    /// <summary>More results in a few lines, such as the stiffness. Empty if there are none.</summary>
+    public virtual string Info => "";
+    /// <summary>Tables for the report, printed before the checks in detail.</summary>
+    public virtual IReadOnlyList<(string Title, ForceTable Table)> Tables => Array.Empty<(string, ForceTable)>();
 
     /// <summary>Flat views, at most four.</summary>
     public abstract IReadOnlyList<View> Views();

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using SteelConnections.Core.Connections;
 using SteelConnections.Fem;
 
 namespace SteelConnections.RobotApp;
@@ -32,6 +33,7 @@ public sealed class NodeForcesForm : Form
     private readonly DesignInputs _inputs = new();
     private readonly RibbonGroup _typeGroup = new("Connection"), _designGroup = new("Design");
     private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
+    private readonly Button _templates = new() { Text = "Templates...", Width = 145, FlatStyle = FlatStyle.System };
     private Control _page = null!;   // ribbon page that holds the input groups
     private bool _loading;
     private readonly DrawingPanel _drawing = new();
@@ -116,20 +118,23 @@ public sealed class NodeForcesForm : Form
             var check = RibbonGroup.Button("Check all", Icons.All, CheckAll); _designAll.Add(check);
             return new RibbonGroup("All nodes").Big(check).Big(design).Done();
         }
-        RibbonGroup Report() => new RibbonGroup("Report").Big(Export()).Big(ExportFem()).Big(RibbonGroup.Button("Copy", Icons.Copy, () => Clipboard.SetText(_report.ToText()))).Done();
 
         _scale.Items.AddRange(new object[] { "Auto", "× 1", "× 5", "× 10", "× 20", "× 50" });
         _scale.SelectedIndex = 0;
         _mesh.Items.AddRange(Meshes.Select(m => (object)m.Name).ToArray());
         _mesh.SelectedIndex = 0;
-        _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Done(),
+        _page = _ribbon.AddPage("Connection", Node(), _typeGroup.Wide(_type).Wide(_templates).Done(),
             _designGroup.Big(RibbonGroup.Button("Design again", Icons.Reset, DesignAgain)).Big(RibbonGroup.Button("Save", Icons.Save, SaveClicked)).Done(),
-            All(),
-            new RibbonGroup("FEM").Big(Run()).Done(), Report());
+            All());
         _ribbon.AddPage("FEM", Node(), new RibbonGroup("Calculation").Big(Run()).Big(Stop()).Done(),
             new RibbonGroup("Load combination").Wide(_case).Field("Mesh", _mesh).Done(),
             new RibbonGroup("Show in colour").Wide(_showStress).Wide(_showStrain).Wide(_showDisplacement).Wide(_showFem).Wide(_smooth).Done(),
-            new RibbonGroup("Deformed shape").Field("Enlarge", _scale).Done(), Report());
+            new RibbonGroup("Deformed shape").Field("Enlarge", _scale).Done());
+        _ribbon.AddPage("Report",
+            new RibbonGroup("PDF report").Big(Export()).Big(ExportFem()).Done(),
+            new RibbonGroup("Clipboard").Big(RibbonGroup.Button("Copy", Icons.Copy, () => Clipboard.SetText(_report.ToText()))).Done(),
+            new RibbonGroup("Saved with the model").Big(RibbonGroup.Button("Save", Icons.Save, SaveClicked)).Done());
+        _templates.Click += (_, _) => PickTemplate();
         foreach (var r in new[] { _showDisplacement, _showStress, _showStrain }) r.CheckedChanged += (_, _) => { if (r.Checked) ShowFem(); };
         _showFem.CheckedChanged += (_, _) => ShowFem();
         _smooth.CheckedChanged += (_, _) => ShowFem();
@@ -178,12 +183,32 @@ public sealed class NodeForcesForm : Form
         SaveSoon();
     }
 
+    private void PickTemplate()
+    {
+        using var form = new TemplateForm(_report);
+        if (form.ShowDialog(this) == DialogResult.OK && form.Chosen is { } t) Use(t);
+    }
+
+    /// <summary>Shows the node as this template, or why that is not calculated.</summary>
+    private void Use(Template t)
+    {
+        SaveNow();   // what was on screen stays saved
+        StopFem();
+        _report.Choose(t);
+        _loading = true;
+        _type.SelectedIndex = _report.Design is null ? -1 : _report.Cases.ToList().IndexOf(_report.Design.Case);
+        _loading = false;
+        ShowType();
+        if (_report.Design != null) SaveSoon();
+    }
+
     /// <summary>Everything that changes with the node or the connection type.</summary>
     private void ShowType()
     {
-        _title.Text = _report.Node is null ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
+        _title.Text = _report.Node is null && _report.NotCalculated == "" ? "Nothing to show" : $"Node {_report.Node}. {_report.JointText()}";
         FillInputs();
-        foreach (var g in _inputs.Groups.Concat(new[] { _typeGroup, _designGroup })) g.Enabled = _report.Design != null;
+        foreach (var g in _inputs.Groups.Concat(new[] { _designGroup })) g.Enabled = _report.Design != null;
+        _type.Enabled = _report.Cases.Count > 0;
         _case.Items.Clear();
         _case.Items.AddRange(_report.CaseNames.Cast<object>().ToArray());
         if (_case.Items.Count > 0) _case.SelectedItem = _report.GoverningCase;
@@ -322,7 +347,7 @@ public sealed class NodeForcesForm : Form
     {
         Set(_warnings, string.Join(Environment.NewLine, new[] { _report.Design?.MemberWarning ?? "" }.Concat(_report.Warnings).Where(w => w != "")));
         Set(_design, _report.DesignText());
-        _design.ForeColor = _report.Design is { } d && (!d.Passes || d.Missing != "") ? Color.Firebrick : Color.DarkGreen;
+        _design.ForeColor = _report.Design is not { } d || !d.Passes || d.Missing != "" ? Color.Firebrick : Color.DarkGreen;
         foreach (var b in _exports) b.Enabled = _report.Design != null;
         Busy(_running != null);
         Status("", false);

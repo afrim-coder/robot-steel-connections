@@ -108,6 +108,7 @@ public static class ConnectionReport
         Input(s, d);
         Summary(s, d);
         s.AddParagraph("6. Checks in detail", StyleNames.Heading1);
+        foreach (var (title, table) in d.Tables) Results(s, title, table);
         foreach (var c in ByUtilization(d)) Detail(s, c);
         Detailing(s, d);
         if (fem != null) Fem(s, fem, colours);
@@ -225,6 +226,19 @@ public static class ConnectionReport
             row.Cells[5].Format.Font.Color = c.Passes ? Green : Red;
         }
         foreach (int i in new[] { 1, 2, 4 }) t.Columns[i].Format.Alignment = ParagraphAlignment.Right;
+    }
+
+    /// <summary>A table of the connection type itself, e.g. the bolt rows.</summary>
+    private static void Results(Section s, string title, ForceTable table)
+    {
+        var head = s.AddParagraph(title); head.Format.Font.Bold = true; head.Format.KeepWithNext = true; head.Format.SpaceBefore = 4;
+        if (table.Note != "") s.AddParagraph(table.Note).Format.KeepWithNext = true;
+        int n = table.Columns.Count;
+        double last = 60;   // the last column holds text
+        var t = Table(s, Enumerable.Repeat((170 - last) / (n - 1), n - 1).Append(last).ToArray());
+        Head(t, table.Columns.ToArray());
+        foreach (var row in table.Rows) Cells(t, row.ToArray());
+        s.AddParagraph().Format.SpaceAfter = 4;
     }
 
     private static void Detail(Section s, CheckResult c)

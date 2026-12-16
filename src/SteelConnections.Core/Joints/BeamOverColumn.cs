@@ -16,9 +16,12 @@ public sealed record SectionSize(string Name, SectionShape Shape, double H, doub
 /// A bar that runs past the node gives two members with the same number: one part each way, with the forces just beside the node.
 /// At is the place of the node along the bar, 0 at the start and 1 at the end.
 /// Zx, Zy are the horizontal components of the bar's local z axis (needed for columns only).
+/// Length is the length of the whole bar in mm, 0 if not known.
+/// Spring is the stiffness of an elastic bar end for bending about local y, N·mm/rad. Null: no elastic end. NaN: elastic, but the value is not known.
 /// </summary>
 public sealed record JointMember(int Bar, bool NodeIsStart, double Dx, double Dy, double Dz,
-    SectionSize Section, string Material, IReadOnlyList<ForceSet> Forces, double Zx = 0, double Zy = 0, double At = 0, bool Released = false);
+    SectionSize Section, string Material, IReadOnlyList<ForceSet> Forces, double Zx = 0, double Zy = 0, double At = 0, bool Released = false,
+    double Length = 0, double? Spring = null);
 
 /// <summary>Forces on the joint for one combination. N and N·mm. Moments and shears keep Robot's signs.</summary>
 public sealed record BeamOverColumnForces(string CaseName, double ColumnCompression,

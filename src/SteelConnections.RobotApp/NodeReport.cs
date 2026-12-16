@@ -69,8 +69,25 @@ public sealed class NodeReport
     public static NodeReport Problem(string message) => new(null, new Row[0], new[] { message });
 
     /// <summary>Designs the joint as this connection type.</summary>
-    public void Choose(ConnectionCase c) { Propose(c); Changed(); }
+    public void Choose(ConnectionCase c) { NotCalculated = ""; Propose(c); Changed(); }
     private void Propose(ConnectionCase c) { Design = Proposed = c.Design(Annex); Edited = false; Fem = null; }
+
+    // ---- Advance Steel templates
+
+    /// <summary>The user picked a template that cannot be calculated here: the text to show instead of results. Nothing is designed or saved then.</summary>
+    public string NotCalculated { get; private set; } = "";
+    /// <summary>The connection at this node that a template stands for, or null.</summary>
+    public ConnectionCase? CaseFor(Template t) => t.Type is null ? null : Cases.FirstOrDefault(c => c.Type.Name == t.Type);
+    public string TemplateAtNode(Template t) => t.Type is null ? "" : Cases.Count == 0 && _refused.Count == 0 ? "no node read"
+        : CaseFor(t) != null ? "fits" : "does not fit: " + _refused.Where(r => r.Type == t.Type).Select(r => r.Why).DefaultIfEmpty("other joint").First();
+    /// <summary>Designs the joint as this template. If that is not possible, the window shows why and no results.</summary>
+    public void Choose(Template t)
+    {
+        if (CaseFor(t) is { } c) { if (Design?.Case != c) Choose(c); return; }
+        Design = Proposed = null; Edited = false; Fem = null;
+        NotCalculated = $"NOT CALCULATED: {t.Name}. " + (t.Type is null ? "This program has no calculation for this template yet." : $"It is calculated by {t.Type}, but that does not fit here: {TemplateAtNode(t).Replace("does not fit: ", "")}.")
+            + " Nothing is checked or saved." + (Cases.Count == 0 ? "" : " Choose a type in the list to go back.");
+    }
 
     /// <summary>Checks the user's own sizes against the same forces.</summary>
     public void Check(IReadOnlyDictionary<string, object> values)
@@ -217,20 +234,21 @@ public sealed class NodeReport
     public string JointText()
     {
         if (Design != null) return Design.Case.Title + ". " + Design.Case.Describe();
-        return _refused.Count == 0 ? "" : "No connection type fits this joint yet." + Environment.NewLine
+        return _refused.Count == 0 || NotCalculated != "" ? "" : "No connection type fits this joint yet." + Environment.NewLine
             + string.Join(Environment.NewLine, _refused.Select(r => $"{r.Type}: {r.Why}."));
     }
 
     /// <summary>Proposed connection and overall result.</summary>
     public string DesignText()
     {
-        if (Design is null) return "";
+        if (Design is null) return NotCalculated;
         var c = Design.Critical;
         var failed = Design.Detailing.Concat(Design.Governing.Where(x => !Design.IsMemberCheck(x)).OrderByDescending(x => x.Utilization)).Where(x => !x.Passes).Select(x => x.Name).ToList();
         return (failed.Count == 0 ? Design.Missing == "" ? "CONNECTION PASSES" : $"DESIGN NOT COMPLETE: {Design.Missing}. The other parts pass" : "CONNECTION FAILS" + (Edited ? "" : Proposed is null ? " with the forces in Robot now. Click Design again to look for one that passes" : ", no passing design found, closest one shown")
                 + ": " + failed[0] + (failed.Count > 1 ? $" and {failed.Count - 1} more" : ""))
             + (c is null ? "" : $". Most used: {c.Name}, {c.Utilization:P0}.")
             + Environment.NewLine + (Edited ? "Your version: " : Proposed is null ? "Saved proposal: " : "Proposed: ") + Design.Geometry.Describe() + "."
+            + (Design.Info == "" ? "" : Environment.NewLine + Design.Info)
             + Environment.NewLine + Design.Annex.Name + " annex. Preliminary: have an engineer check it. " + Design.NotChecked;
     }
 
@@ -254,6 +272,7 @@ public sealed class NodeReport
         if (Node != null) sb.AppendLine($"Node {Node}. N tension positive. Forces in kN, moments in kNm.");
         foreach (string w in Warnings) sb.AppendLine("! " + w);
         if (JointText() != "") sb.AppendLine(JointText());
+        if (NotCalculated != "") sb.AppendLine(NotCalculated);
         if (Design != null)
         {
             if (Design.MemberWarning != "") sb.AppendLine("! " + Design.MemberWarning);

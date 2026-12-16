@@ -260,7 +260,7 @@ public static class EndPlateChecks
             yield return D($"Detailing: pitch rows {i}–{i + 1}", "EN 1993-1-8 Table 3.3", "p ≥ 2.2·d0", 2.2 * d0, rows[i] - rows[i - 1]);
         double top = -g.ExtTop, bottom = b.H + g.ExtBottom;
         yield return D("Detailing: top end distance", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, rows[0] - top);
-        yield return D("Detailing: bottom end distance", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, bottom - rows[^1]);
+        yield return D("Detailing: bottom end distance", "EN 1993-1-8 Table 3.3", "e1 ≥ 1.2·d0", 1.2 * d0, bottom - rows[rows.Count - 1]);
         double clear = g.FlangeWeldThroat * Math.Sqrt(2) + g.Bolt.Dm / 2;
         foreach (var r in rows)
         {
