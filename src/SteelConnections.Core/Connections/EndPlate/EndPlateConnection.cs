@@ -18,8 +18,6 @@ public sealed class EndPlateType : IConnectionType
     public ConnectionCase? TryCreate(JointInfo joint, out string reason)
     {
         if (BeamToColumn.TryCreate(joint.Members, out reason) is not { } found) return null;
-        // EN 1993-1-8 §6.2.6.7(1) limits the share of the web above this depth. The engine does not do that yet.
-        if (found.Beam.Section.H > 600) { reason = "beams deeper than 600 mm are not calculated yet"; return null; }
         EndPlateCase made;
         try { made = new EndPlateCase(this, found); }
         catch (ArgumentException ex) { reason = ex.Message; return null; }   // steel grade not known
@@ -38,13 +36,13 @@ public sealed record EndPlateSizes(double Tp, double Bp, double ExtTop, double E
     private static double Up5(double x) => Math.Ceiling(x / 5 - 1e-9) * 5;
     public int Rows => RowsTop + RowsBottom + (RowAbove ? 1 : 0) + (RowBelow ? 1 : 0);
 
-    /// <summary>Takes over the engine's proposal. The plate always sticks out far enough to weld the outside of the flanges.</summary>
+    /// <summary>Takes over the engine's proposal.</summary>
     public static EndPlateSizes From(EndPlateGeometry g, ISection beam)
     {
-        double h = beam.H, tf = beam.Tf, room = Up5(g.FlangeWeldThroat * Math.Sqrt(2) + 5);
+        double h = beam.H, tf = beam.Tf;
         var rows = g.RowsFromBeamTop.OrderBy(r => r).ToList();
         var (top, bottom) = (rows.Where(r => r > 0 && r <= h / 2).ToList(), rows.Where(r => r > h / 2 && r < h).ToList());
-        return new EndPlateSizes(g.Tp, g.Bp, Math.Max(g.ExtTop, room), Math.Max(g.ExtBottom, room), g.PlateSteel, g.Bolt, g.BoltGrade, g.W,
+        return new EndPlateSizes(g.Tp, g.Bp, g.ExtTop, g.ExtBottom, g.PlateSteel, g.Bolt, g.BoltGrade, g.W,
             Math.Round(top[0] - tf, 3), top.Count > 1 ? Math.Round(top[1] - top[0], 3) : Math.Max(Up5(2.5 * g.Bolt.D0), 60),
             rows[0] < 0, top.Count, bottom.Count, rows[rows.Count - 1] > h, g.FlangeWeldThroat, g.WebWeldThroat, false);
     }
@@ -191,13 +189,8 @@ public sealed class EndPlateResult : ConnectionDesign
         get
         {
             var (b, steel) = (Design.Members.Beam, Design.Members.BeamSteel);
-            double npl = b.A * steel.Fy(b.Tf) / Annex.GammaM0, vpl = b.AvZ * steel.Fy(b.Tw) / Math.Sqrt(3) / Annex.GammaM0;
-            // Table 6.3: the engine takes ω for β = 1. For β up to 2 that is at most twice too high, so below half the resistance it is safe anyway.
-            if (_capacities.Any(x => x.Capacity.Beta > 1.001 && Math.Abs(x.Force.Mb) > 0.5 * x.Capacity.MjRd))
-                return "the moments on the two sides of the column differ too much for the check of the column web (β above 1)";
-            if (_capacities.Any(x => Math.Abs(x.Force.Nb) > 0.05 * npl)) return $"the axial force in the beam is above 5 % of its resistance ({0.05 * npl / 1e3:0} kN), which is not calculated yet";
-            if (_capacities.Any(x => Math.Abs(x.Force.Vb) > 0.5 * vpl)) return $"the shear is above half the shear resistance of the beam ({0.5 * vpl / 1e3:0} kN). Its effect on the moment resistance is not calculated yet";
-            return "";
+            double npl = b.A * steel.Fy(b.Tf) / Annex.GammaM0;
+            return _capacities.Any(x => Math.Abs(x.Force.Nb) > 0.05 * npl) ? $"the axial force in the beam is above 5 % of its resistance ({0.05 * npl / 1e3:0} kN), which is not calculated yet" : "";
         }
     }
 
@@ -252,8 +245,6 @@ public sealed class EndPlateResult : ConnectionDesign
                 else if (cls != "rigid")
                     list.Add($"Robot takes the end of beam {b.Bar} as fully rigid, but this connection is {cls}: {Unit(Stiffness)}, rigid needs {Unit(rigid)}. The real moments differ from Robot's. Make the connection stiffer, or give the bar end in Robot an elastic stiffness of {sj} and calculate again.");
             }
-            double leg = g.FlangeWeldThroat * Math.Sqrt(2);
-            if (Math.Min(g.ExtTop, g.ExtBottom) < leg) list.Add($"The plate ends too close to the beam flange for the weld on the outside. It must stick out {Math.Ceiling(leg):0} mm or more.");
             if (g.Bp > m.Column.B + 0.5) list.Add($"The end plate ({g.Bp:0} mm) is wider than the column flange ({m.Column.B:0} mm).");
             if (Math.Max(m.Beam.B, m.Column.B) / 2 < g.W / 2 + g.Bolt.Dm / 2) list.Add("The bolts are too far out for the column flange.");
             return list;

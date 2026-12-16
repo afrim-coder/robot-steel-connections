@@ -357,15 +357,15 @@ public static class EndPlateDesigner
                 var layouts = new List<(double Top, double Bot, List<double> Rows)>();
                 // flush: two rows under the top flange (or one), one shear row at the bottom
                 // flush plates project a little so the outer flange welds fit
-                double u = Math.Max(10, Up5(afw * Math.Sqrt(2) + 2));
-                layouts.Add((u, u, new List<double> { b.Tf + x, b.H - b.Tf - x }));
-                if (b.Tf + x + p < b.H / 2) layouts.Add((u, u, new List<double> { b.Tf + x, b.Tf + x + p, b.H - b.Tf - x }));
+                double flush = Math.Max(10, Up5(afw * Math.Sqrt(2) + 2));
+                layouts.Add((flush, flush, new List<double> { b.Tf + x, b.H - b.Tf - x }));
+                if (b.Tf + x + p < b.H / 2) layouts.Add((flush, flush, new List<double> { b.Tf + x, b.Tf + x + p, b.H - b.Tf - x }));
                 // extended at the top (and bottom if sagging occurs)
                 double ext = x + e1;
                 var extRows = new List<double> { -x, b.Tf + x };
                 if (b.Tf + x + p < b.H / 2) extRows.Add(b.Tf + x + p);
                 if (sag) { extRows.Add(b.H - b.Tf - x); extRows.Add(b.H + x); layouts.Add((ext, ext, extRows)); }
-                else { extRows.Add(b.H - b.Tf - x); layouts.Add((ext, 0, extRows)); }
+                else { extRows.Add(b.H - b.Tf - x); layouts.Add((ext, flush, extRows)); }
                 foreach (var lay in layouts)
                 foreach (var tp in new double[] { 12, 15, 20, 25, 30 })
                 {

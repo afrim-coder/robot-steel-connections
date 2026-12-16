@@ -14,7 +14,7 @@ public class TemplatesTests
         Assert.Equal(11, Templates.All.Select(t => t.Category).Distinct().Count());
         Assert.All(Templates.All, t => Assert.False(string.IsNullOrWhiteSpace(t.Name)));
         var types = ConnectionTypes.All.Select(t => t.Name).ToHashSet();
-        Assert.All(Templates.All.Where(t => t.Type != null), t => { Assert.Contains(t.Type, types); Assert.NotEqual("", t.Limits); });
+        Assert.All(Templates.All.Where(t => t.Type != null), t => { Assert.Contains(t.Type!, types); Assert.NotEqual("", t.Limits); });
         Assert.Equal(8, Templates.All.Count(t => t.Type != null));
         Assert.Equal("not yet calculated", Templates.All.Single(t => t.Id == "SpliceJoint").Calculation);
     }

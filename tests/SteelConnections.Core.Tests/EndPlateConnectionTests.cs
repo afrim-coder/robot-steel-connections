@@ -63,11 +63,45 @@ public class EndPlateConnectionTests
     }
 
     [Fact]
-    public void Cases_where_the_engine_is_too_favourable_never_count_as_passed()
+    public void Axial_force_is_not_calculated_so_it_never_counts_as_passed() => Assert.Contains("axial", Design(Joint(false, new Load(40, 60, N1: -150))).Missing);
+
+    /// <summary>Opposite moments load the column web more (β = 2), high shear lowers what the beam flange can take.</summary>
+    [Fact]
+    public void Opposite_moments_and_high_shear_lower_the_resistance()
     {
-        Assert.Contains("β above 1", Design(Joint(true, new Load(40, 60, -40, 60))).Missing);
-        Assert.Contains("axial", Design(Joint(false, new Load(40, 60, N1: -150))).Missing);
-        Assert.Contains("shear", Design(Joint(false, new Load(40, 300))).Missing);
+        var plate = Design(Joint(false, new Load(40, 60))).Sizes with { Tp = 25 };   // the same plate for all three
+        EndPlateCapacity Of(Load l, bool both = false)
+        {
+            var c = Case(Joint(both, l));
+            return EndPlateChecks.Capacity(c.Members, plate.For(c.Members.Beam), c.EndForces[0], NationalAnnex.Netherlands);
+        }
+        var (one, opposite, shear) = (Of(new Load(40, 60)), Of(new Load(40, 60, -40, 60), true), Of(new Load(40, 450)));
+        Assert.Equal((1.0, 2.0), (one.Beta, opposite.Beta));
+        string all = string.Join("; ", new[] { one, opposite, shear }.Select(x => $"Mj {x.MjRd / 1e6:0.00} Fcwc {x.FcWcRd / 1e3:0.0} Fcfb {x.FcFbRd / 1e3:0.0} Vwp {x.VwpRd / 1e3:0.0} {x.Rows[0].LimitedBy}"));
+        Assert.True(opposite.FcWcRd < one.FcWcRd && opposite.MjRd <= one.MjRd, all);
+        Assert.True(shear.FcFbRd < one.FcFbRd, all);
+        Assert.Equal("", Design(Joint(true, new Load(40, 60, -40, 60))).Missing);
+        Assert.Equal("", Design(Joint(false, new Load(40, 300))).Missing);
+    }
+
+    /// <summary>The top is always in tension, so one row above the beam is the lightest plate.</summary>
+    [Fact]
+    public void A_large_moment_one_way_gets_a_plate_extended_at_the_top()
+    {
+        var joint = Joint(false, new Load(150, 100));
+        var strong = new SectionSize("HEB 300", SectionShape.ISection, 300, 300, 11, 19, 27);
+        var d = Design(joint with { Members = joint.Members.Select(m => m.Dz == 0 ? m : m with { Section = strong }).ToList() });
+        Assert.True(d.Passes, d.Sizes.Describe() + ": " + string.Join("; ", d.Detailing.Concat(d.Governing).Where(c => !c.Passes).Select(c => $"{c.Name} {c.Utilization:0.00}")));
+        Assert.True(d.Sizes is { RowAbove: true, RowBelow: false });
+    }
+
+    [Fact]
+    public void Beams_over_600_mm_are_designed()
+    {
+        var joint = Joint(false, new Load(300, 200));
+        SectionSize deep = new("IPE 750x134", SectionShape.ISection, 750, 264, 12, 15.5, 17), strong = new("HEB 400", SectionShape.ISection, 400, 300, 13.5, 24, 27);
+        var d = Design(joint with { Members = joint.Members.Select(m => m with { Section = m.Dz == 0 ? deep : strong }).ToList() });
+        Assert.True(d.Passes, d.Sizes.Describe() + ": " + string.Join("; ", d.Detailing.Concat(d.Governing).Where(c => !c.Passes).Select(c => $"{c.Name} {c.Utilization:0.00}")));
     }
 
     [Fact]

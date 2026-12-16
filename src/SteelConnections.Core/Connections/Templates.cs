@@ -79,8 +79,8 @@ USClipAngleSkewed|Clip angle - Skewed
 DoubleSideClipAngle|Double side clip angle
 HF_DStV_IW_IS|Double-sided clip angle + end plate
 SingleSideEndPlate|Single side end plate|Header plate|beam to beam, square
-MomentEndPlate|Moment end plate|Moment end plate|beam up to 600 mm deep to the flange of an I or H column that runs on, no stiffeners
-MomentEPExtension|Extended Moment end plate|Moment end plate|beam up to 600 mm deep to the flange of an I or H column that runs on, no stiffeners
+MomentEndPlate|Moment end plate|Moment end plate|beam to the flange of an I or H column that runs on, no stiffeners
+MomentEPExtension|Extended Moment end plate|Moment end plate|beam to the flange of an I or H column that runs on, no stiffeners
 MomentConnBeam2Beam|Moment Connection Beam to Beam
 DoubleSideEndPlate|Double side end plate with safety bolt
 PlatformPlate|Platform plate
