@@ -95,7 +95,14 @@ public static class EndPlateChecks
             TStub.Resistance(l1, l2, t, fy, z.M, z.E, ftTotal, na).Rd;
 
         double avc = c.AvZ;
-        double Omega(double beff) => 1 / Math.Sqrt(1 + 1.3 * Math.Pow(beff * c.Tw / avc, 2));   // β = 1
+        double beta = f.Mb == 0 ? 1 : Math.Min(2, Math.Abs(1 - f.MbOther / f.Mb));   // Table 5.4 (approximate)
+        // ω from Table 6.3 for the actual β
+        double Omega(double beff)
+        {
+            double x = beff * c.Tw / avc;
+            double w1 = 1 / Math.Sqrt(1 + 1.3 * x * x), w2 = 1 / Math.Sqrt(1 + 5.2 * x * x);
+            return beta <= 1 ? w1 + (1 - beta) * (1 - w1) : w1 + (beta - 1) * (w2 - w1);
+        }
 
         var ft = new double[n];
         var limitedBy = new string[n];
@@ -135,8 +142,14 @@ public static class EndPlateChecks
         }
 
         // --- Compression side and web panel
-        double mcRd = b.WplY * fyb / na.GammaM0;
+        // Beam flange and web in compression §6.2.6.7, with the shear reduction of EN 1993-1-1 §6.2.8 and the 20 % web
+        // limit for beams deeper than 600 mm
+        double vplb = b.AvZ * mem.BeamSteel.Fy(b.Tw) / (Math.Sqrt(3) * na.GammaM0);
+        double rhoV = Math.Abs(f.Vb) > 0.5 * vplb ? Math.Pow(2 * Math.Abs(f.Vb) / vplb - 1, 2) : 0;
+        double awb = b.Hw * b.Tw;
+        double mcRd = (b.WplY - rhoV * awb * awb / (4 * b.Tw)) * fyb / na.GammaM0;
         double fcfb = mcRd / (b.H - b.Tf);
+        if (b.H > 600) fcfb = Math.Min(fcfb, b.B * b.Tf * fyb / na.GammaM0 / 0.8);
         // §6.2.6.2(1): dispersion through the welds and the end plate, limited by the plate projection u below the flange
         double beffc = b.Tf + 5 * (c.Tf + c.R) + Math.Min(2 * af + 2 * g.Tp, af + g.Tp + g.ExtBottom);
         double dwc = c.H - 2 * (c.Tf + c.R);
@@ -146,7 +159,6 @@ public static class EndPlateChecks
         double kwc = sigma <= 0.7 * fycw ? 1 : 1.7 - sigma / fycw;
         double wc = Omega(beffc) * kwc * beffc * c.Tw * fycw;
         double fcwc = Math.Min(wc / na.GammaM0, rho * wc / na.GammaM1);
-        double beta = f.Mb == 0 ? 1 : Math.Min(2, Math.Abs(1 - f.MbOther / f.Mb));
         double vwp = 0.9 * fycw * avc / (Math.Sqrt(3) * na.GammaM0);
         double fcLimit = Math.Min(Math.Min(fcfb, fcwc), beta > 1e-6 ? vwp / beta : double.MaxValue);
         string fcWhy = fcLimit == fcfb ? "beam flange and web in compression" : fcLimit == fcwc ? "column web in compression" : "column web panel in shear";
@@ -191,7 +203,7 @@ public static class EndPlateChecks
         double mpl = b.WplY * fyb / na.GammaM0;
         string strength = mjRd >= mpl ? "full strength" : mjRd <= 0.25 * mpl ? "nominally pinned (strength)" : "partial strength";
 
-        string notes = $"z = {zeq:0} mm, β = {beta:0.##}, kwc = {kwc:0.##}, ρ = {rho:0.###}. Compression limit {fcLimit / 1e3:0.0} kN ({fcWhy}).";
+        string notes = $"z = {zeq:0} mm, β = {beta:0.##}, kwc = {kwc:0.##}, ρ = {rho:0.###}" + (rhoV > 0 ? $", Mc,Rd reduced for shear (ρV = {rhoV:0.###})" : "") + $". Compression limit {fcLimit / 1e3:0.0} kN ({fcWhy}).";
         return new EndPlateCapacity(mjRd, zeq, rowRes, vwp, fcwc, fcfb, beta, sj, $"{cls}, {strength}", notes);
     }
 
@@ -270,6 +282,8 @@ public static class EndPlateChecks
                 clear, inFlange ? 0 : Math.Min(toTop, toBot));
         }
         yield return D("Detailing: plate at least as wide as the beam", "Fabrication", "bp ≥ bb", b.B, g.Bp);
+        yield return D("Detailing: plate projects past the top flange for its weld", "Fabrication", "projection ≥ af·√2", g.FlangeWeldThroat * Math.Sqrt(2), g.ExtTop);
+        yield return D("Detailing: plate projects past the bottom flange for its weld", "Fabrication", "projection ≥ af·√2", g.FlangeWeldThroat * Math.Sqrt(2), g.ExtBottom);
         double tpMax = 0.36 * g.Bolt.D * Math.Sqrt(g.BoltGrade.Fub / g.PlateSteel.Fy(g.Tp));
         yield return new CheckResult("Rotation capacity: end plate thickness (informative)", "EN 1993-1-8 §6.4.2(2)",
             "tp ≤ 0.36·d·√(fub/fy) for rotation capacity", $"tp,max = {tpMax:0.0} mm", g.Tp, double.PositiveInfinity, "mm");
@@ -342,8 +356,10 @@ public static class EndPlateDesigner
                 double x = Up5(afw * Math.Sqrt(2) + bolt.Dm / 2 + 5);     // bolt to flange face
                 var layouts = new List<(double Top, double Bot, List<double> Rows)>();
                 // flush: two rows under the top flange (or one), one shear row at the bottom
-                layouts.Add((0, 0, new List<double> { b.Tf + x, b.H - b.Tf - x }));
-                if (b.Tf + x + p < b.H / 2) layouts.Add((0, 0, new List<double> { b.Tf + x, b.Tf + x + p, b.H - b.Tf - x }));
+                // flush plates project a little so the outer flange welds fit
+                double u = Math.Max(10, Up5(afw * Math.Sqrt(2) + 2));
+                layouts.Add((u, u, new List<double> { b.Tf + x, b.H - b.Tf - x }));
+                if (b.Tf + x + p < b.H / 2) layouts.Add((u, u, new List<double> { b.Tf + x, b.Tf + x + p, b.H - b.Tf - x }));
                 // extended at the top (and bottom if sagging occurs)
                 double ext = x + e1;
                 var extRows = new List<double> { -x, b.Tf + x };
@@ -366,6 +382,7 @@ public static class EndPlateDesigner
                 }
             }
         }
-        return best ?? fallback!;
+        return best ?? fallback ?? throw new InvalidOperationException(
+            $"No bolt size fits the column flange ({c.Name}, b = {c.B:0} mm) with the required edge distances and nut clearances.");
     }
 }

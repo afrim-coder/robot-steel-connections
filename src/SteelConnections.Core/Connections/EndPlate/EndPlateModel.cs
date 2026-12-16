@@ -36,7 +36,7 @@ public sealed record EndPlateGeometry(
 
 public sealed record EndPlateMembers(
     ISection Beam, SteelGrade BeamSteel, ISection Column, SteelGrade ColumnSteel,
-    double BeamLength, bool FrameBraced = true);
+    double BeamLength, bool FrameBraced = false);
 
 /// <summary>Forces at the joint for one combination. N, N·mm.</summary>
 /// <param name="Mb">Beam end moment at the column face, hogging (tension at top) positive.</param>
