@@ -24,7 +24,8 @@ namespace SteelConnections.Core.Connections.PlatformT;
 /// </summary>
 public sealed record PlatformTGeometry(
     HeaderPlateGeometry EndPlate, double TFlange, double StemThickness, double StemLength, double StemWeldThroat,
-    SteelGrade TSteel) : IConnectionGeometry
+    SteelGrade TSteel,
+    double FlangeToStemWeldThroat = 0) : IConnectionGeometry   // > 0: T welded from two plates (0 = rolled or cut T section)
 {
     public double Height => EndPlate.Hp;
     public double Eccentricity => StemLength + TFlange;
@@ -101,6 +102,13 @@ public static class PlatformTChecks
         yield return w.Simplified(Math.Sqrt(fv * fv + fm * fm), g.StemWeldThroat) with { Name = "T stem to primary web welds (V and V·e)" };
         // Primary web: local shear at the stem welds and punching (SCI P358 fin plate rule)
         double fyP = mem.PrimarySteel.Fy(pri.Tw), fuP = mem.PrimarySteel.Fu(pri.Tw);
+        if (g.FlangeToStemWeldThroat > 0)
+        {
+            // Built-up T: the bolt force enters the flange and passes into the stem through two fillet welds over hT
+            var wfs = new FilletWeld(g.TSteel, Math.Min(t, g.TFlange), na);
+            double lfs = l - 2 * g.FlangeToStemWeldThroat;
+            yield return wfs.Simplified(v / (2 * lfs), g.FlangeToStemWeldThroat) with { Name = "T flange to stem welds (built-up T)" };
+        }
         yield return new CheckResult("Primary web, local shear at the stem", "EN 1993-1-1 §6.2.6 (SCI P358)", "VRd = hT · tw1 · fy / (√3 · γM0)",
             $"{l:0} · {pri.Tw:0.#}", v, l * pri.Tw * fyP / (Math.Sqrt(3) * na.GammaM0), "N");
         yield return new CheckResult("Primary web, punching (stem thickness)", "SCI P358 (fin plate)", "tw,T ≤ tw1 · fu,1 / (fy,T · γM2)",
