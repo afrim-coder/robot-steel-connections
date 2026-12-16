@@ -120,6 +120,18 @@ public class PlatformTConnectionTests
     }
 
     [Fact]
+    public void The_bolt_check_with_prying_is_one_row_for_all_combinations()
+    {
+        var node = Joint(93);
+        node = node with { Members = node.Members.Select(m => m with { Forces = new[] { 1.0, 0.5 }.Select((k, i) => ForceSet.FromKiloNewtons($"ULS/{i + 1}", 0, 0, m.Bar == 21 ? -93 * k : 0, 0, 0, 0)).ToArray() }).ToArray() };
+        var c = ConnectionTypes.All.First(t => t.Name == "Platform T").TryCreate(node, out _)!;
+        var sizes = (PlatformTSizes)c.Design(Nl).Geometry;
+        var bolts = Assert.Single(c.Design(Nl, sizes with { Geometry = sizes.Geometry with { MomentConnection = true } }).Governing, x => x.Name.StartsWith("Bolts, shear"));
+        Assert.Equal(("Bolts, shear + tension (outer tension row, with prying)", "ULS/1"), (bolts.Name, bolts.GoverningCombination));
+        Assert.Contains("prying", bolts.Substitution);
+    }
+
+    [Fact]
     public void A_connection_saved_with_the_T_as_one_part_still_opens()
     {
         var c = Design("Platform T", 40).Case;
