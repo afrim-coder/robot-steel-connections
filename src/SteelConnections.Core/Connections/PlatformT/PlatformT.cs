@@ -77,6 +77,10 @@ public sealed record PlatformTGeometry(
     public double StemFlangeWeldLength(ISection primary) =>
         Math.Max(Math.Min(StemLength, (primary.B - primary.Tw) / 2) - StemCope - 2 * StemWeldThroat, 0);
     public double Eccentricity => StemLength + TFlange;
+    /// <summary>Moment connection: Robot's My (signed, positive when it adds to |V|·a) is at the main-beam centre line; the bolt
+    /// plane is a = tw1/2 + stem + tT further out, so the bolts see max(|M|, |M + |V|·a|).</summary>
+    public double BoltMoment(ISection primary, double m, double v) =>
+        Math.Max(Math.Abs(m), Math.Abs(m + Math.Abs(v) * (primary.Tw / 2 + StemLength + TFlange)));
     public string Describe() =>
         $"{EndPlate.Describe()}" + (EndPlateWeldedToSecondaryFlanges ? $", end plate also welded to both beam flanges a = {SecondaryFlangeWeldThroat:0}" : "") +
         $"; welded T: flange {TH:0}×{TB:0}×{TFlange:0} (separate plate, top {TTopFromPlateTop:0} mm below the end plate top), stem {StemLength:0}×{StemThickness:0}, stem height at the web {StemH:0} {TSteel}, " +
@@ -246,8 +250,8 @@ public static class PlatformTChecks
             if (g.MomentConnection)
             {
                 // each flange: flange force from M plus half the flange share of N, on that flange's weld
-                double ffl = Math.Abs(f.M) / (sec.H - sec.Tf) + nF / 2;
-                yield return wfl.Simplified(ffl / Math.Max(Math.Min(lTop, lBot), 1), af) with { Name = "Beam flange to end plate weld (Ff = M / (h2 − tf2) + N share)" };
+                double ffl = g.BoltMoment(pri, f.M, f.V) / (sec.H - sec.Tf) + nF / 2;
+                yield return wfl.Simplified(ffl / Math.Max(Math.Min(lTop, lBot), 1), af) with { Name = "Beam flange to end plate weld (Ff = MB / (h2 − tf2) + N share, MB = moment at the bolt plane)" };
             }
             else
                 yield return wfl.Simplified(nF / Math.Max(lTop + lBot, 1), af) with { Name = "Beam flanges to end plate welds (flange share of N)" };
@@ -321,10 +325,14 @@ public static class PlatformTChecks
         double fWeb = 2 * Math.Sqrt(fv * fv + fm * fm);
         yield return new CheckResult("Primary web, punching at the stem welds", "EN 1993-1-1 §6.2.6 (local)",
             "2 · fw,max ≤ 2 · tw1 · fu,1 / (√3 · γM2)", $"fw,max = {fWeb / 2:0} N/mm per weld line", fWeb, 2 * pri.Tw * fuP / (Math.Sqrt(3) * na.GammaM2), "N/mm");
-        double tor = v * (e + pri.Tw / 2) + mJ;
-        yield return new CheckResult($"Torsion into the primary from {mTxt} (member check, informative)", "—",
-            g.MomentConnection ? "T = V · (e + tw1/2) + |M| must be carried by the primary (or balanced by a beam on the other side)" : "T = V · (e + tw1/2) must be carried by the primary",
-            $"T = {tor / 1e6:0.00} kNm", tor, double.PositiveInfinity, "N·mm");
+        double torHinge = v * (e + pri.Tw / 2);
+        if (g.MomentConnection)
+            yield return new CheckResult("Torsion into the primary (member check, informative)", "—",
+                "stiff joint: T = |M| at the node (Robot); if the joint behaves as a hinge: T = V · (e + tw1/2). Probably semi-rigid: between the two",
+                $"T = {mJ / 1e6:0.00} kNm (stiff) … {torHinge / 1e6:0.00} kNm (hinge)", Math.Max(mJ, torHinge), double.PositiveInfinity, "N·mm");
+        else
+            yield return new CheckResult("Torsion into the primary from V·e (member check, informative)", "—",
+                "T = V · (e + tw1/2) must be carried by the primary", $"T = {torHinge / 1e6:0.00} kNm", torHinge, double.PositiveInfinity, "N·mm");
     }
 
     /// <summary>Moment variant: the end plate and the T flange are bolted together; bolt rows on the tension side work as
@@ -334,7 +342,7 @@ public static class PlatformTChecks
     static IEnumerable<CheckResult> MomentChecks(PlatformTMembers mem, PlatformTGeometry g, HeaderPlateForces f, NationalAnnex na)
     {
         var sec = mem.Secondary; var ep = g.EndPlate;
-        double m = Math.Abs(f.M);
+        double m = g.BoltMoment(mem.Primary, f.M, f.V);   // at the bolt plane, not Robot's node value
         var bolt = new Bolts.BoltResistance(ep.Bolt, ep.BoltGrade, na);
         double ftRd = bolt.Tension(0).Rd;
         // rows in secondary coordinates (from the beam top)
@@ -391,8 +399,8 @@ public static class PlatformTChecks
         var hog = Direction(true); var sag = Direction(false);
         var gov = hog.mRd <= sag.mRd ? hog : sag;
         yield return new CheckResult("Moment resistance of the bolted plates", "EN 1993-1-8 §6.2.7.2",
-            "Mj,Rd = Σ Ft,Rd,i · hi (rows on the tension side; Ft,Rd,i = min(end plate T-stub, T flange T-stub, 2·Ft,Rd, group))",
-            $"top in tension: {hog.text} = {hog.mRd / 1e6:0.00} kNm; bottom in tension: {sag.text} = {sag.mRd / 1e6:0.00} kNm",
+            "MB = max(|M|, |M + |V|·a|), a = tw1/2 + stem + tT (Robot's M is at the main-beam centre line); Mj,Rd = Σ Ft,Rd,i · hi (rows on the tension side; Ft,Rd,i = min(end plate T-stub, T flange T-stub, 2·Ft,Rd, group))",
+            $"M = {f.M / 1e6:0.00} kNm, MB = {m / 1e6:0.00} kNm; top in tension: {hog.text} = {hog.mRd / 1e6:0.00} kNm; bottom in tension: {sag.text} = {sag.mRd / 1e6:0.00} kNm",
             m, gov.mRd, "N·mm");
         // bolts: tension in the outer row plus shear shared by all bolts
         double ftEd = gov.mRd > 0 ? m / gov.mRd * gov.ftMax / 2 : double.PositiveInfinity;
