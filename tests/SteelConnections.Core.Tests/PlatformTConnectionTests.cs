@@ -25,12 +25,12 @@ public class PlatformTConnectionTests
     private static ConnectionDesign Design(string type, double v) => ConnectionTypes.All.First(t => t.Name == type).TryCreate(Joint(v), out _)!.Design(Nl);
 
     [Fact]
-    public void The_plates_are_as_high_as_the_beam_and_the_stem_fills_the_main_beam()
+    public void The_plates_are_welded_to_the_flanges_and_the_stem_fills_the_main_beam()
     {
         var d = Design("Platform T", 93);
         var g = ((PlatformTSizes)d.Geometry).Geometry;
         Assert.True(d.Passes);
-        Assert.Equal((190.0, 0.0, 170.0, true, 0.0), (g.EndPlate.Hp, g.EndPlate.PlateTopFromBeamTop, g.StemH, g.StemWeldedToFlanges, g.EndPlate.NotchTop));
+        Assert.Equal((180.0, 5.0, 170.0, true, 0.0), (g.EndPlate.Hp, g.EndPlate.PlateTopFromBeamTop, g.StemH, g.StemWeldedToFlanges, g.EndPlate.NotchTop));
         Assert.False(Design("Platform T", 400).Passes);
     }
 
@@ -58,10 +58,10 @@ public class PlatformTConnectionTests
         var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         (v["th"], v["tb"], v["tt"]) = (130.0, 140.0, 30.0);
         var s = (PlatformTSizes)d.Case.Geometry(v);
-        Assert.Equal((190.0, 115.0, 130.0, 140.0, 30.0), (s.Geometry.EndPlate.Hp, s.Geometry.EndPlate.Bp, s.Geometry.TH, s.Geometry.TB, s.FlangeTop));
+        Assert.Equal((180.0, 115.0, 130.0, 140.0, 30.0), (s.Geometry.EndPlate.Hp, s.Geometry.EndPlate.Bp, s.Geometry.TH, s.Geometry.TB, s.FlangeTop));
         double Of(ConnectionDesign x, string name) => x.Governing.First(c => c.Name.StartsWith(name)).Rd;
         var other = d.Case.Verify(s, Nl);
-        Assert.Equal(Of(d, "T flange, shear") * 130 / 190, Of(other, "T flange, shear"), 3);
+        Assert.Equal(Of(d, "T flange, shear") * 130 / 180, Of(other, "T flange, shear"), 3);
         Assert.Equal(Of(d, "End plate, gross"), Of(other, "End plate, gross"));
         Assert.Equal(d.Governing.Select(c => c.Name).OrderBy(n => n), other.Governing.Select(c => c.Name).OrderBy(n => n));
         (v["th"], v["tb"], v["tt"]) = (80.0, 70.0, 55.0);   // the bolts are too close to its edges
@@ -75,10 +75,18 @@ public class PlatformTConnectionTests
         var v = d.Case.Fields(d.Geometry).Where(f => f.Key != "").ToDictionary(f => f.Key, f => f.Value!);
         Assert.Equal(d.Geometry, d.Case.Geometry(v));
         Assert.True(((PlatformTSizes)d.Geometry).Geometry.EndPlateWeldedToSecondaryFlanges);
-        (v["hp"], v["ptop"]) = (150.0, 20.0);
+        Assert.True(((PlatformTSizes)d.Geometry).Geometry.TFlangeWeldedToPrimaryFlanges);
+        (v["hp"], v["ptop"]) = (190.0, 0.0);   // flush: the weld goes to the inside
+        var flush = d.Case.Verify(d.Case.Geometry(v), Nl);
+        Assert.True(flush.Passes);
+        Assert.Contains(flush.Inputs, i => i.Text.Contains("on the inside"));
+        (v["hp"], v["ptop"], v["afl"]) = (180.0, 5.0, 5.0);   // too big for the step
+        Assert.Contains(d.Case.Verify(d.Case.Geometry(v), Nl).Detailing, c => !c.Passes && c.Name.Contains("end plate to beam top flange weld"));
+        (v["hp"], v["ptop"], v["afl"]) = (150.0, 20.0, 3.0);
         var lower = (PlatformTSizes)d.Case.Geometry(v);
         Assert.False(lower.Geometry.EndPlateWeldedToSecondaryFlanges);
         Assert.True(d.Case.Verify(lower, Nl).Passes);
+        Assert.Contains(d.Case.Verify(lower, Nl).EarlyWarnings, w => w.Contains("not welded to the flanges of beam 21"));
         Assert.Equal(v["afl"], d.Case.Fields(lower).Single(f => f.Key == "afl").Value);   // and it comes back with a higher plate
     }
 
@@ -100,6 +108,7 @@ public class PlatformTConnectionTests
         Assert.True(now.Complete);
         var (g, s) = (((PlatformTSizes)now.Geometry).Geometry, (PlatformTSizes)now.Geometry);
         Assert.Equal((170.0, 150.0, 10.0), (g.EndPlate.Hp, g.EndPlate.Bp, g.EndPlate.PlateTopFromBeamTop));
+        Assert.Equal((200 - 6.5) / 2, g.StemLength);   // the flange of the T goes against the other beam
         Assert.Equal((170.0, 150.0, 10.0, 14.0, 7.0), (g.TH, g.TB, s.FlangeTop, g.TFlange, g.FlangeToStemWeldThroat));
     }
 

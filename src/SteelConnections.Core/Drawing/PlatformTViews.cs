@@ -18,12 +18,12 @@ public static class PlatformTViews
     private const string Tee = "plate:tee", Flange = "plate:teeflange", TeeWeld = "weld:tee", PlateWeld = "weld:header";
 
     [Flags]
-    private enum Part { None = 0, Tee = 1, Weld = 2, Primary = 4, Beam = 8, Flange = 16 }
+    private enum Part { None = 0, Tee = 1, Weld = 2, Primary = 4, Beam = 8, Flange = 16, TipWeld = 32 }
 
     /// <summary>Which parts to draw in red for a failing check. The first that fits. What is not here belongs to the end plate side.</summary>
     private static readonly (string Text, Part Part)[] Map =
     {
-        ("Detailing: T", Part.Flange), ("Detailing: stem welds", Part.Weld), ("Detailing: stem", Part.Tee), ("Detailing: bolts clear the T", Part.Tee), ("Detailing: bolts clear the stem", Part.Tee),
+        ("Detailing: T flange to", Part.TipWeld), ("Detailing: T", Part.Flange), ("Detailing: stem welds", Part.Weld), ("Detailing: stem", Part.Tee), ("Detailing: bolts clear the T", Part.Tee), ("Detailing: bolts clear the stem", Part.Tee),
         ("Detailing: top notch", Part.Beam), ("Detailing: bottom notch", Part.Beam), ("Detailing: notch length", Part.Beam), ("Detailing: beam end", Part.Beam),
         ("T stem to", Part.Weld), ("T flange", Part.Flange), ("T ", Part.Tee), ("Bearing on the T", Part.Flange), ("Primary web", Part.Primary),
     };
@@ -43,14 +43,32 @@ public static class PlatformTViews
 
     private static (double Low, double High) Span(PlatformTResult d) => (-d.Sizes.FlangeTop - d.Sizes.Geometry.TH, -d.Sizes.FlangeTop);
 
-    /// <summary>The welds between the end plate and the flanges of its beam: from where, and up or down.</summary>
-    private static IEnumerable<(double Z, int Way)> FlangeWelds(PlatformTResult d)
+    /// <summary>
+    /// The welds between the two plates and the flanges of their beams, from the side, and the parts over the width.
+    /// On the outside along the edge of the plate, or on the inside of the flange, at both sides of the web.
+    /// </summary>
+    private static IEnumerable<(string Part, Pt[] Shape, (double Y0, double Y1)[] Along)> FlangeWelds(PlatformTResult d)
     {
-        var s = d.Design.Members.Secondary;
-        if (!d.Sizes.Geometry.EndPlateWeldedToSecondaryFlanges) yield break;
-        yield return (-s.Tf, -1);
-        yield return (-s.H + s.Tf, 1);
+        var (t, g, p, s) = (d.Sizes.Geometry, d.Sizes.Geometry.EndPlate, d.Design.Members.Primary, d.Design.Members.Secondary);
+        // x: the face of the plate that the beam stands against, out: the way to the beam
+        IEnumerable<(string, Pt[], (double, double)[])> Of(string part, double x, int outward, double a, double width, ISection b, double beamTop, double step, double stepLow, FlangeWeldSide high, FlangeWeldSide low)
+        {
+            double leg = a * Math.Sqrt(2), reach = Math.Min(width, b.B) / 2, root = b.Tw / 2 + b.R;
+            foreach (var (side, way, edge, inner) in new[] { (high, 1, beamTop - step, beamTop - b.Tf), (low, -1, beamTop - b.H + stepLow, beamTop - b.H + b.Tf) })
+            {
+                if (side == FlangeWeldSide.Outside) yield return (part, new Pt[] { new(x, edge), new(x, edge + way * leg), new(x - outward * leg, edge) }, new[] { (-reach, reach) });
+                if (side == FlangeWeldSide.Inside && reach > root) yield return (part, new Pt[] { new(x, inner), new(x + outward * leg, inner), new(x, inner - way * leg) }, new[] { (-reach, -root), (root, reach) });
+            }
+        }
+        var all = Enumerable.Empty<(string, Pt[], (double, double)[])>();
+        if (t.EndPlateWeldedToSecondaryFlanges)
+            all = all.Concat(Of(PlateWeld, g.Tp, 1, t.SecondaryFlangeWeldThroat, g.Bp, s, 0, t.EndPlateStepTop, t.EndPlateStepBottom(s), t.EndPlateWeldSideTop(s), t.EndPlateWeldSideBottom(s)));
+        if (t.TFlangeWeldedToPrimaryFlanges)
+            all = all.Concat(Of(TeeWeld, -t.TFlange, -1, t.TFlangeWeldThroat, t.TB, p, g.SecondaryTopDrop, t.TFlangeTopInPrimary, t.TFlangeStepBottom(p), t.TFlangeWeldSideTop(p), t.TFlangeWeldSideBottom(p)));
+        return all;
     }
+    private static Tone FlangeWeldTone(PlatformTResult d, string part) =>
+        d.Detailing.Concat(d.Governing).Any(c => !c.Passes && (part == TeeWeld ? PartOf(c) == Part.TipWeld : new[] { "Detailing: end plate to", "Detailing: beam flange welds", "Beam flanges to" }.Any(n => c.Name.StartsWith(n, StringComparison.Ordinal)))) ? Tone.Fail : Tone.Weld;
     private static bool Strengthened(HeaderPlateGeometry g) => g.HasNotchStiffeners || g.WebDoublerThickness > 0;
     private static double Far(HeaderPlateGeometry g) => Math.Max(g.Tp + g.NotchLength + (Strengthened(g) ? g.NotchStiffenerExtension : 0), 100) + 60;
 
@@ -107,9 +125,7 @@ public static class PlatformTViews
         foreach (var w in StemWelds(d)) v.Rect(w.X0, w.Z0, w.X1, w.Z1, Fill(bad, Part.Weld, Tone.Weld), Ink(bad, Part.Weld));
         v.Part = null;
         HeaderPlateViews.EndingBeamOn(v, EndPlate(d), far, bad.HasFlag(Part.Beam));
-        v.Part = PlateWeld;
-        double fleg = d.Sizes.FlangeWeld * Math.Sqrt(2);
-        foreach (var (z, way) in FlangeWelds(d)) v.Poly(Tone.Weld, Stroke.Solid, new(g.Tp, z), new(g.Tp + fleg, z), new(g.Tp, z + way * fleg));
+        foreach (var w in FlangeWelds(d)) { v.Part = w.Part; v.Poly(FlangeWeldTone(d, w.Part), Stroke.None, w.Shape); }   // too small for an outline
         v.Part = null;
 
         double upper = -g.NotchTop, under = -s.H + g.NotchBottom, notch = g.Tp + g.NotchLength;
@@ -142,6 +158,9 @@ public static class PlatformTViews
         Note(Tee, back - t.StemLength * 0.4, (low + top) / 2 - 12, $"stem t = {t.StemThickness:0.#}, {t.StemH:0.#} high", bad.HasFlag(Part.Tee));
         var weld = StemWelds(d).First();
         Note(TeeWeld, (weld.X0 + weld.X1) / 2, weld.Z0 + 10, $"a = {t.StemWeldThroat:0.#} both sides", bad.HasFlag(Part.Weld));
+        foreach (var (part, name) in new[] { (TeeWeld, "T flange"), (PlateWeld, "plate") })
+            if (FlangeWelds(d).LastOrDefault(w => w.Part == part).Shape is { } at)
+                Note(part, at.Average(q => q.X), at.Average(q => q.Y), $"{name} to flanges a = {(part == TeeWeld ? t.TFlangeWeldThroat : t.SecondaryFlangeWeldThroat):0.#}", false);
         ny = Math.Min(ny, lift - p.H + p.Tf / 2);
         Note(null, mid + p.B / 2 - 6, lift - p.H + p.Tf / 2, p.Name, bad.HasFlag(Part.Primary));
         return v.Build("Side view of the beam that ends here");
@@ -215,12 +234,12 @@ public static class PlatformTViews
         }
         (scene.Bias, scene.Part) = (0, null);
         HeaderPlateViews.EndingBeam(scene, EndPlate(d));
-        double fleg = d.Sizes.FlangeWeld * Math.Sqrt(2), reach = Math.Min(s.B, g.Bp) / 2, root = s.Tw / 2 + s.R;
-        scene.Part = PlateWeld;
         scene.Bias = 6;
-        if (reach > root)
-            foreach (var (z, way) in FlangeWelds(d))
-                foreach (int k in new[] { -1, 1 }) scene.Box(g.Tp, g.Tp + fleg, Math.Min(k * root, k * reach), Math.Max(k * root, k * reach), Math.Min(z, z + way * fleg), Math.Max(z, z + way * fleg), Tone.Weld);
+        foreach (var w in FlangeWelds(d))
+        {
+            scene.Part = w.Part;
+            foreach (var (y0, y1) in w.Along) scene.SlabY(w.Shape, y0, y1, FlangeWeldTone(d, w.Part));
+        }
         (scene.Bias, scene.Part) = (0, null);
         return scene.Build("3D view (drag to turn)");
     }
