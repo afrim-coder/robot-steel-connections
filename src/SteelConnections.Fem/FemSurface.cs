@@ -19,9 +19,9 @@ internal sealed class FemSurface
     public int SideCount { get; }
     private readonly Dictionary<FemMap, double[]> _values = new();
     private readonly List<(string Set, int Node)> _at = new();
-    private readonly CapPlateFemResult _result;
+    private readonly FemResult _result;
 
-    public FemSurface(CapPlateFemResult r)
+    public FemSurface(FemResult r)
     {
         _result = r;
         var mesh = r.Model.Mesh;

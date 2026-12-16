@@ -16,7 +16,7 @@ public static class FemPlot
     /// <param name="pixels">Size of the longer side of the picture.</param>
     /// <param name="smooth">Values averaged to the nodes of each part and colours without steps. Otherwise one of ten colours per element.</param>
     /// <param name="quick">Rougher, for while the user turns the model.</param>
-    public static View Create(CapPlateFemResult r, FemMap map, double yaw = 35, double pitch = 18, double scale = 0, int pixels = 1400, bool quick = false, bool smooth = true)
+    public static View Create(FemResult r, FemMap map, double yaw = 35, double pitch = 18, double scale = 0, int pixels = 1400, bool quick = false, bool smooth = true)
     {
         if (scale <= 0) scale = AutoScale(r);
         double top = Math.Max(1e-9, map switch { FemMap.Displacement => r.MaxDisplacement, FemMap.Stress => r.MaxStress, _ => r.MaxPlasticStrain });
@@ -57,17 +57,18 @@ public static class FemPlot
     }
 
     /// <summary>The elements of the model before it is loaded, in the colours of the parts.</summary>
-    public static View Mesh(CapPlateFemResult r, double yaw = 35, double pitch = 18, int pixels = 1800)
+    public static View Mesh(FemResult r, double yaw = 35, double pitch = 18, int pixels = 1800)
     {
+        var colours = r.Model.Parts.ToDictionary(p => p.Set, p => p.Colour);
         var (v, _, _, _) = Model(r, r.Surface.Values(FemMap.Displacement), 1, 0, yaw, pitch, pixels, false, true, (e, isBolt) =>
         {
-            int c = isBolt ? BoltColour : e.Set switch { "PLATE" => 0xFAD68C, "STIFF" => 0x96C8A0, "COLWALL" => 0xBEC8BE, _ => 0xC4D4E6 };
+            int c = isBolt ? BoltColour : colours[e.Set];
             return _ => c;
         });
         return v.Build($"Mesh: elements of about {r.ElementSize:0.#} mm at the connection");
     }
 
-    private static (ViewBuilder View, double Right, double Low, double High) Model(CapPlateFemResult r, double[] values, double top, double scale,
+    private static (ViewBuilder View, double Right, double Low, double High) Model(FemResult r, double[] values, double top, double scale,
         double yaw, double pitch, int pixels, bool quick, bool elementEdges, Func<FeElement, bool, Func<double, int>> colourOf)
     {
         var mesh = r.Model.Mesh;
@@ -129,9 +130,9 @@ public static class FemPlot
     }
 
     /// <summary>A round factor that makes the largest displacement about 5 % of the model length.</summary>
-    public static double AutoScale(CapPlateFemResult r)
+    public static double AutoScale(FemResult r)
     {
-        double wanted = 0.1 * r.Model.BeamHalfLength / Math.Max(1e-6, r.MaxDisplacement), power = Math.Pow(10, Math.Floor(Math.Log10(wanted)));
+        double wanted = 0.1 * r.Model.HalfSize / Math.Max(1e-6, r.MaxDisplacement), power = Math.Pow(10, Math.Floor(Math.Log10(wanted)));
         double f = wanted / power;
         return Math.Max(1, (f >= 5 ? 5 : f >= 2 ? 2 : 1) * power);
     }

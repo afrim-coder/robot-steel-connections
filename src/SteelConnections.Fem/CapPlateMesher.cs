@@ -30,7 +30,52 @@ public sealed class CapPlateMesher
     public sealed record Options(double ElementSize = 10, double? BeamHalfLength = null, double? ColumnLength = null, bool FittedBolts = false,
         int PlateLayers = 3);   // elements through the cap plate and the bolted flange
 
-    public sealed record Result(FeMesh Mesh, IReadOnlyList<(string Set, double X, double Y)> Bolts, double BeamHalfLength, double ColumnLength);
+    public sealed record Result(FeMesh Mesh, IReadOnlyList<(string Set, double X, double Y)> Bolts, double BeamHalfLength, double ColumnLength, CapPlateMembers Members, CapPlateGeometry Geometry) : FemModel(Mesh, Bolts)
+    {
+        public override int BoltAxis => 2;
+        public override string Held => "COLUMN";
+        public override double HalfSize => BeamHalfLength;
+        private IReadOnlyList<FemPart>? _parts;
+        public override IReadOnlyList<FemPart> Parts => _parts ??= new[]
+        {
+            new FemPart("TFLANGE", "Top flange", Box(Mesh, "TFLANGE"), Members.BeamSteel, Members.Beam.Tf), new FemPart("WEB", "Beam web", Box(Mesh, "WEB"), Members.BeamSteel, Members.Beam.Tf),
+            new FemPart("BFLANGE", "Bottom flange", Box(Mesh, "BFLANGE"), Members.BeamSteel, Members.Beam.Tf),
+            new FemPart("STIFF", "Stiffeners", Geometry.Stiffeners is { } st ? $"2 × {st.Bs:0.#} × {st.Ts:0.#}, full height between the flanges" : "", Geometry.PlateSteel, Geometry.Tp, 0x96C8A0),
+            new FemPart("PLATE", "Cap plate", Box(Mesh, "PLATE"), Geometry.PlateSteel, Geometry.Tp, 0xFAD68C), new FemPart("COLWALL", "Column", $"{Box(Mesh, "COLWALL")}, wall {Members.Column.T:0.#}", Members.ColumnSteel, Members.Column.T, 0xBEC8BE),
+        };
+
+        public override string BoltName(FemBolt b) => $"Bolt at x = {b.X:0}, y = {b.Y:0} mm";
+        public override (string X, string Y) ShearNames => ("along the beam", "across the beam");
+        public override (string Name, string Model, string Robot) Balance => ("Column force", "in the model", "in Robot");
+        public override string SlipNote => "The beam is not held sideways by friction. At low load it can slide until the bolts touch the hole edges, so the displacement grows quickly in the first steps.";
+        public override IEnumerable<(string Name, string Text)> About(FemResult f)
+        {
+            yield return ("Element size", $"About {f.ElementSize:0.#} mm at the connection, up to {2.5 * f.ElementSize:0.#} mm along the beam further away. {f.PlateLayers} layers through the cap plate and the bottom flange.");
+            yield return ("Beam on plate", $"{Mesh.InSet("CONTACT").Count()} contact points that press but do not pull" + (f.Friction > 0 ? $", friction {f.Friction:0.##}" : ", without friction"));
+            yield return ("Bolts", $"Loose in the hole, not tightened. Head and nut press on the steel and can slide. The shank touches the hole edge after {(f.Bolt.D0 - f.Bolt.D) / 2:0.#} mm."
+                + $" {Mesh.Elements.Count(e => e.Kind == ElementKind.Gap) - Mesh.InSet("CONTACT").Count()} contact points.");
+            yield return ("Welds", "Not in the model: welded parts are joined over their full touching area. The welds are checked by hand formulas in the connection report.");
+            yield return ("Where the model is cut", $"Beam at {BeamHalfLength:0} mm from the column centre" + (Mesh.Ends.ContainsKey("BEAM_NEG") ? ", on both sides" : "") + $". Column at {ColumnLength:0} mm below the cap plate.");
+            yield return ("Support", "The bottom cut of the column is held in all directions.");
+        }
+        public override string LoadText(FemResult f) => $"From Robot, {f.CaseName}, at the cuts. x runs along the beam, y across it, z up.";
+        public override IEnumerable<(string Name, NodalLoad? Load)> LoadRows(FemLoads loads) => new (string, NodalLoad?)[]
+        {
+            ("Beam cut, −x side", Mesh.Ends.ContainsKey("BEAM_NEG") ? loads.Case.BeamNeg : null), ("Beam cut, +x side", loads.Case.BeamPos),
+            ("Line load on the beam, −x side", loads.Case.LineNeg), ("Line load on the beam, +x side", loads.Case.LinePos), ("Column (to compare with)", loads.Support),
+        };
+        public override IReadOnlyList<string> Notes { get; } = new[]
+        {
+            "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
+            "The colours run smoothly between the elements. The largest values in the table come from the elements themselves, so they can be higher than the colours show, most of all the strain.",
+            "Displacements are relative to the column end of the model, not to the building.",
+            "Welds are not modelled. They are checked in section 6.",
+            "Bolts are elastic and not tightened. They start in the middle of normal holes (EN 1090-2) and carry shear only after the hole clearance is used up.",
+            "There is no friction between beam and cap plate. FEM bolt tension already includes prying. The bolts are checked with EN 1993-1-8 Table 3.4.",
+            "Close to failure the strain grows very fast with the load, so its value there is approximate. The load carried is the result to use.",
+            "The root radius of the beam is left out, which makes the beam slightly weaker.",
+        };
+    }
 
     private enum Body { Beam, Support, Bolt }
 
@@ -158,7 +203,7 @@ public sealed class CapPlateMesher
         End("COLUMN", new Vec3(0, 0, -g.Tp - lc), p => Math.Abs(p.Z + g.Tp + lc) < 1e-3);
         if (!g.IsBeamEnd) End("BEAM_NEG", new Vec3(-ls, 0, beam.H / 2), p => Math.Abs(p.X + ls) < 1e-3);
         End("BEAM_POS", new Vec3(ls, 0, beam.H / 2), p => Math.Abs(p.X - ls) < 1e-3);
-        return new Result(m, bolts, ls, lc);
+        return new Result(m, bolts, ls, lc, mem, g);
     }
 
     /// <summary>Coordinates from lo to hi that include every key in range, with steps up to about size(x).</summary>

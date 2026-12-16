@@ -17,7 +17,7 @@ namespace SteelConnections.Reporting;
 /// <summary>Separate PDF that shows step by step how the FEM calculation was solved.</summary>
 public static class FemReport
 {
-    public static void Save(string path, ConnectionDesign d, ReportInfo info, CapPlateFemResult f)
+    public static void Save(string path, ConnectionDesign d, ReportInfo info, FemResult f)
     {
         GlobalFontSettings.UseWindowsFontsUnderWindows = true;
         string start = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N"));
@@ -34,7 +34,7 @@ public static class FemReport
         finally { foreach (string file in files) if (File.Exists(file)) File.Delete(file); }
     }
 
-    private static Document Build(ConnectionDesign d, ReportInfo info, CapPlateFemResult f, string[] pictures)
+    private static Document Build(ConnectionDesign d, ReportInfo info, FemResult f, string[] pictures)
     {
         var (doc, s) = ConnectionReport.NewDocument($"FEM calculation, node {info.Node}, {info.Project}", $"{info.Project}  |  Node {info.Node}  |  FEM calculation");
         Front(s, d, info, f);
@@ -51,9 +51,9 @@ public static class FemReport
     }
 
     private static string Percent(double v) => (v * 100).ToString("0.#") + " %";
-    private static string At(CapPlateFemResult f) => f.FullLoad ? "the full load" : Percent(f.LoadFactor) + " of the load";
+    private static string At(FemResult f) => f.FullLoad ? "the full load" : Percent(f.LoadFactor) + " of the load";
 
-    private static void Front(Section s, ConnectionDesign d, ReportInfo info, CapPlateFemResult f)
+    private static void Front(Section s, ConnectionDesign d, ReportInfo info, FemResult f)
     {
         var title = s.AddParagraph("FEM calculation, step by step");
         title.Format.Font.Size = 20; title.Format.Font.Bold = true; title.Format.SpaceAfter = 2;
@@ -87,9 +87,9 @@ public static class FemReport
         }) Bullet(s, line);
     }
 
-    private static void ModelSection(Section s, CapPlateFemResult f, string picture)
+    private static void ModelSection(Section s, FemResult f, string picture)
     {
-        var (g, m, mesh) = (f.Geometry, f.Materials, f.Model.Mesh);
+        var mesh = f.Model.Mesh;
         s.AddParagraph("1. Model", StyleNames.Heading1);
         var image = s.AddImage(picture);
         image.Width = "170mm"; image.LockAspectRatio = true;
@@ -97,23 +97,9 @@ public static class FemReport
 
         var parts = ConnectionReport.Table(s, 34, 70, 22, 22, 22);
         ConnectionReport.Head(parts, "Part", "Size in the model (mm)", "Steel", "fy (N/mm²)", "Elements");
-        void Part(string name, string set, string size, SteelGrade grade, double t)
-        {
-            int n = mesh.InSet(set).Count();
-            if (n > 0) ConnectionReport.Cells(parts, name, size, grade.ToString(), grade.Fy(t).ToString("0"), n.ToString());
-        }
-        string Box(string set)
-        {
-            var p = mesh.InSet(set).SelectMany(e => e.Nodes).Select(n => mesh.Nodes[n]).ToList();
-            return $"{p.Max(q => q.X) - p.Min(q => q.X):0.#} × {p.Max(q => q.Y) - p.Min(q => q.Y):0.#} × {p.Max(q => q.Z) - p.Min(q => q.Z):0.#}";
-        }
-        Part("Top flange", "TFLANGE", Box("TFLANGE"), m.Beam, m.BeamT);
-        Part("Beam web", "WEB", Box("WEB"), m.Beam, m.BeamT);
-        Part("Bottom flange", "BFLANGE", Box("BFLANGE"), m.Beam, m.BeamT);
-        Part("Stiffeners", "STIFF", g.Stiffeners is { } st ? $"2 × {st.Bs:0.#} × {st.Ts:0.#}, full height between the flanges" : "", m.Plate, m.PlateT);
-        Part("Cap plate", "PLATE", Box("PLATE"), m.Plate, m.PlateT);
-        Part("Column", "COLWALL", $"{Box("COLWALL")}, wall {m.ColumnT:0.#}", m.Column, m.ColumnT);
-        ConnectionReport.Cells(parts, "Bolts", $"{f.Model.Bolts.Count} × {g.Bolt}, stress area {g.Bolt.As:0} mm² each", g.BoltGrade.ToString(), "elastic",
+        foreach (var p in f.Model.Parts)
+            if (mesh.InSet(p.Set).Count() is > 0 and int n) ConnectionReport.Cells(parts, p.Name, p.Size, p.Steel.ToString(), p.Steel.Fy(p.T).ToString("0"), n.ToString());
+        ConnectionReport.Cells(parts, "Bolts", $"{f.Model.Bolts.Count} × {f.Bolt}, stress area {f.Bolt.As:0} mm² each", f.BoltGrade.ToString(), "elastic",
             mesh.Elements.Count(e => mesh.Materials.TryGetValue(e.Set, out var mat) && mat == "BOLTSTEEL").ToString());
         s.AddParagraph().Format.SpaceAfter = 0;
 
@@ -121,18 +107,12 @@ public static class FemReport
         void Pair(string name, string value) => ConnectionReport.Pair(t, name, value);
         int Count(ElementKind k) => mesh.Elements.Count(e => e.Kind == k);
         Pair("Elements", $"{Count(ElementKind.Solid8)} solid elements with 8 nodes (CalculiX type C3D8I), {mesh.NodeCount} nodes");
-        Pair("Element size", $"About {f.ElementSize:0.#} mm at the connection, up to {2.5 * f.ElementSize:0.#} mm along the beam further away. {f.PlateLayers} layers through the cap plate and the bottom flange.");
         Pair("Steel of the parts", $"E = {SteelGrade.E:0} N/mm², Poisson's ratio 0.3. Yields at fy, then hardens with E/1000 = {SteelGrade.E / 1000:0} N/mm² (EN 1993-1-5 Annex C.6). No partial factor: γM0 = {f.Annex.GammaM0:0.00}.");
         Pair("Strain limit", "5 % plastic strain (EN 1993-1-5 Annex C.8)");
-        Pair("Beam on plate", $"{mesh.InSet("CONTACT").Count()} contact points that press but do not pull" + (f.Friction > 0 ? $", friction {f.Friction:0.##}" : ", without friction"));
-        Pair("Bolts", $"Loose in the hole, not tightened. Head and nut press on the steel and can slide. The shank touches the hole edge after {(g.Bolt.D0 - g.Bolt.D) / 2:0.#} mm."
-            + $" {Count(ElementKind.Gap) - mesh.InSet("CONTACT").Count()} contact points.");
-        Pair("Welds", "Not in the model: welded parts are joined over their full touching area. The welds are checked by hand formulas in the connection report.");
-        Pair("Where the model is cut", $"Beam at {f.Model.BeamHalfLength:0} mm from the column centre" + (mesh.Ends.ContainsKey("BEAM_NEG") ? ", on both sides" : "") + $". Column at {f.Model.ColumnLength:0} mm below the cap plate.");
-        Pair("Support", "The bottom cut of the column is held in all directions.");
+        foreach (var (name, text) in f.Model.About(f)) Pair(name, text);
 
         s.AddParagraph("Loads at 100 %", StyleNames.Heading1).Format.KeepWithNext = true;
-        s.AddParagraph($"From Robot, {f.CaseName}, at the cuts. x runs along the beam, y across it, z up.").Format.KeepWithNext = true;
+        s.AddParagraph(f.Model.LoadText(f)).Format.KeepWithNext = true;
         var l = ConnectionReport.Table(s, 50, 20, 20, 20, 20, 20, 20);
         ConnectionReport.Head(l, "On the model at", "Fx (kN)", "Fy (kN)", "Fz (kN)", "Mx (kNm)", "My (kNm)", "Mz (kNm)");
         void Load(string name, NodalLoad? q)
@@ -140,15 +120,11 @@ public static class FemReport
             if (q is null) return;
             ConnectionReport.Cells(l, new[] { name }.Concat(new[] { q.Fx / 1e3, q.Fy / 1e3, q.Fz / 1e3, q.Mx / 1e6, q.My / 1e6, q.Mz / 1e6 }.Select(v => (Math.Abs(v) < 0.005 ? 0 : v).ToString("0.00"))).ToArray());
         }
-        if (mesh.Ends.ContainsKey("BEAM_NEG")) Load("Beam cut, −x side", f.Loads.Case.BeamNeg);
-        Load("Beam cut, +x side", f.Loads.Case.BeamPos);
-        Load("Line load on the beam, −x side", f.Loads.Case.LineNeg);
-        Load("Line load on the beam, +x side", f.Loads.Case.LinePos);
-        Load("Column (to compare with)", f.Loads.Column);
+        foreach (var (name, load) in f.Model.LoadRows(f.Loads)) Load(name, load);
         for (int i = 1; i < 7; i++) l.Columns[i].Format.Alignment = ParagraphAlignment.Right;
     }
 
-    private static void Steps(Section s, CapPlateFemResult f, string charts)
+    private static void Steps(Section s, FemResult f, string charts)
     {
         s.AddParagraph("2. Solution, step by step", StyleNames.Heading1);
         s.AddParagraph("One row per load step. Iterations are the rounds that CalculiX needed to find balance. "
@@ -172,7 +148,7 @@ public static class FemReport
         static string Lower(string text) => char.ToLowerInvariant(text[0]) + text.Substring(1);
     }
 
-    private static IReadOnlyList<View> Charts(CapPlateFemResult f)
+    private static IReadOnlyList<View> Charts(FemResult f)
     {
         var start = new[] { (0.0, 0.0) };
         return new[]
@@ -228,20 +204,20 @@ public static class FemReport
         return (step, Math.Ceiling(highest / step - 1e-9) * step);
     }
 
-    private static void Results(Section s, CapPlateFemResult f, string pictures)
+    private static void Results(Section s, FemResult f, string pictures)
     {
         s.AddParagraph($"3. Results at {At(f)}", StyleNames.Heading1);
         var image = s.AddImage(pictures);
         image.Width = "170mm"; image.LockAspectRatio = true;
     }
 
-    private static void Checks(Section s, ConnectionDesign d, CapPlateFemResult f)
+    private static void Checks(Section s, ConnectionDesign d, FemResult f)
     {
         s.AddParagraph($"Bolt forces at {At(f)}", StyleNames.Heading1);
         var b = ConnectionReport.Table(s, 70, 33, 33, 34);
-        ConnectionReport.Head(b, "Bolt", "Tension (kN)", "Shear along the beam (kN)", "Shear across the beam (kN)");
+        ConnectionReport.Head(b, "Bolt", "Tension (kN)", $"Shear {f.Model.ShearNames.X} (kN)", $"Shear {f.Model.ShearNames.Y} (kN)");
         foreach (var bolt in f.Bolts)
-            ConnectionReport.Cells(b, $"x = {bolt.X:0}, y = {bolt.Y:0} mm", (Math.Max(0, bolt.Axial) / 1e3).ToString("0.0"), (Math.Abs(bolt.ShearX) / 1e3).ToString("0.0"), (Math.Abs(bolt.ShearY) / 1e3).ToString("0.0"));
+            ConnectionReport.Cells(b, f.Model.BoltName(bolt), (Math.Max(0, bolt.Axial) / 1e3).ToString("0.0"), (Math.Abs(bolt.ShearX) / 1e3).ToString("0.0"), (Math.Abs(bolt.ShearY) / 1e3).ToString("0.0"));
         for (int i = 1; i < 4; i++) b.Columns[i].Format.Alignment = ParagraphAlignment.Right;
 
         s.AddParagraph("4. Checks with the FEM results", StyleNames.Heading1);
@@ -265,25 +241,25 @@ public static class FemReport
             ConnectionReport.Cells(c, "Load the connection can carry", $"{Load(part)} ({part.Name})", f.FullLoad ? "The full load or more" : "See the line above: the whole model stops at the same load");
         foreach (var (name, _, check) in f.BoltChecks)
         {
-            string start = name switch { "tension" => "Bolt tension (", "shear" => "Bolt shear (", _ => "Bolt shear + tension (" };
-            var hand = d.Governing.Where(r => r.Name.StartsWith(start)).OrderByDescending(r => r.Utilization).FirstOrDefault();
+            string[] starts = name switch { "tension" => new[] { "Bolt tension (" }, "shear" => new[] { "Bolt shear (", "Bolt group shear (" }, _ => new[] { "Bolt shear + tension (", "Bolts, shear + tension" } };
+            var hand = d.Governing.Where(r => starts.Any(r.Name.StartsWith)).OrderByDescending(r => r.Utilization).FirstOrDefault();
             static string Used(CheckResult r) => (r.Unit == "N" ? $"{r.Ed / 1e3:0.0} kN, " : "") + $"{r.Utilization:P0} used";
-            ConnectionReport.Cells(c, "Bolts: " + name, hand is null ? "Not governing" : Used(hand), Used(check));
+            ConnectionReport.Cells(c, "Bolts: " + name, hand is null ? "No check of its own" : Used(hand) + (hand.Name.StartsWith("Bolt group") ? " (all bolts together)" : ""), Used(check));
         }
     }
 
-    private static void Notes(Section s, CapPlateFemResult f)
+    private static void Notes(Section s, FemResult f)
     {
         s.AddParagraph("5. Notes and solver", StyleNames.Heading1);
-        foreach (string n in ConnectionReport.FemNotes.Select(n => n.Replace("in section 6", "in the connection report"))
-            .Append("The beam is not held sideways by friction. At low load it can slide until the bolts touch the hole edges, so the displacement grows quickly in the first steps.")
+        foreach (string n in f.Model.Notes.Select(n => n.Replace("in section 6", "in the connection report"))
+            .Concat(f.Model.SlipNote == "" ? new string[0] : new[] { f.Model.SlipNote })
             .Append("Preliminary: an engineer must check this calculation before it is used.")) Bullet(s, n);
         s.AddParagraph().Format.SpaceAfter = 0;
         var t = ConnectionReport.Table(s, 45, 125);
         ConnectionReport.Pair(t, "Solver", f.SolverVersion);
         ConnectionReport.Pair(t, "Calculation time", $"{f.Seconds / 60:0.0} min");
         ConnectionReport.Pair(t, "Load steps", $"{f.Steps.Count} solved, {f.Steps.Sum(x => x.Iterations)} iterations, {f.Steps.Sum(x => x.Cuts)} tries without balance");
-        ConnectionReport.Pair(t, "Balance", $"Column force {f.ColumnReaction / 1e3:0.0} kN in the model, {f.RobotColumnForce / 1e3:0.0} kN in Robot: {f.EquilibriumError * 100:0.00} % difference");
+        ConnectionReport.Pair(t, "Balance", $"{f.Model.Balance.Name} {f.Reaction / 1e3:0.0} kN {f.Model.Balance.Model}, {f.ExpectedReaction / 1e3:0.0} kN {f.Model.Balance.Robot}: {f.EquilibriumError * 100:0.00} % difference");
         ConnectionReport.Pair(t, "Solver warnings", f.SolverWarnings.Count == 0 ? "None" : string.Join("\n", f.SolverWarnings.Distinct().Take(8)) + (f.SolverWarnings.Count > 8 ? $"\n{f.SolverWarnings.Count} in total" : ""));
     }
 

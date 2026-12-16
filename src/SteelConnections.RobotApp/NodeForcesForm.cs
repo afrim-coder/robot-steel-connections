@@ -506,7 +506,13 @@ public sealed class NodeForcesForm : Form
 
     private async void RunFem()
     {
-        if (_running != null || !_report.CanRunFem) return;
+        if (_running != null) return;
+        if (!_report.CanRunFem)
+        {
+            _tabs.SelectedTab = _tabs.TabPages.Contains(_femPage) ? _femPage : _tabs.SelectedTab;
+            Status(_report.Design is null ? "Parts of the connection are still missing. Complete it first, then run the FEM." : _report.FemText(), true);
+            return;
+        }
         var report = _report;
         var cancel = _running = new CancellationTokenSource();
         Busy(true);
@@ -550,7 +556,7 @@ public sealed class NodeForcesForm : Form
 
     private void Busy(bool busy)
     {
-        foreach (var b in _runs) b.Enabled = !busy && _report.CanRunFem;
+        foreach (var b in _runs) b.Enabled = !busy;   // without FEM a click tells why
         foreach (var b in _stops) b.Enabled = busy;
         foreach (var b in _femExports) b.Enabled = !busy && _report.Fem != null;
     }

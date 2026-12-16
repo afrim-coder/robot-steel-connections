@@ -40,7 +40,7 @@ public sealed class DrawingPanel : Control
     private double _yaw = 35, _pitch = 18;
     private int _enlarged = -1;
     private Point? _drag;
-    private CapPlateFemResult? _fem;
+    private FemResult? _fem;
     private FemMap _map;
     private double _scale;
     private bool _smooth = true;
@@ -74,7 +74,7 @@ public sealed class DrawingPanel : Control
     private int Solid => _flat.Count;
 
     /// <summary>Shows FEM results instead of the plain 3D view; null goes back to the plain one.</summary>
-    public void ShowFem(CapPlateFemResult? fem, FemMap map, double scale, bool smooth)
+    public void ShowFem(FemResult? fem, FemMap map, double scale, bool smooth)
     {
         if (fem != null && _fem is null) _enlarged = Solid;   // new results: show them large
         else if (fem is null && _fem != null) _enlarged = -1;
@@ -82,7 +82,7 @@ public sealed class DrawingPanel : Control
         Invalidate();
     }
 
-    private ((CapPlateFemResult, FemMap, double, double, double, int, bool, bool) For, Core.Drawing.View View)? _drawn;
+    private ((FemResult, FemMap, double, double, double, int, bool, bool) For, Core.Drawing.View View)? _drawn;
     private Core.Drawing.View View3D(Rectangle cell)
     {
         if (_fem is null) return Draw(() => _design!.View3D(_yaw, _pitch)).Without(_hidden);

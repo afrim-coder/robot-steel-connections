@@ -81,7 +81,7 @@ public class FemPictureTests
         {
             const string head = " equivalent plastic strain (elem, integ.pnt.,pe)for set STEEL and time  0.5\n\n";
             File.WriteAllText(file, head + "         1   1  1.000000E-02\n         1   2  4.0000");
-            var watch = new CapPlateFem.StrainWatch(file);
+            var watch = new FemSolver.StrainWatch(file);
             Assert.False(watch.Over(0.05));
             File.AppendAllText(file, "00E-02\n stresses (elem, integ.pnt.,sxx)for set STEEL and time  0.5\n\n         1   1  3.550000E+02\n");
             Assert.False(watch.Over(0.05));   // a stress is not a strain

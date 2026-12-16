@@ -89,7 +89,7 @@ public class CapPlateFemRunTests
         var r = CapPlateFem.Run(Members, Geometry, size, loads, SteelConnections.Core.Codes.NationalAnnex.Netherlands, CalculixRunner.DefaultPath, dir, friction: mu);
         _out.WriteLine($"{r.Seconds:0} s, {r.Model.Mesh.Elements.Count} elements, load {r.LoadFactor:P1} {r.StopReason}");
         _out.WriteLine($"u {r.MaxDisplacement:0.00} mm, stress {r.MaxStress:0.0} in {r.MaxStressPart}, strain {r.MaxPlasticStrain:P2} in {r.MaxStrainPart}");
-        _out.WriteLine($"column {r.ColumnReaction / 1e3:0.00} kN, Robot {r.RobotColumnForce / 1e3:0.00} kN, error {r.EquilibriumError:P2}");
+        _out.WriteLine($"column {r.Reaction / 1e3:0.00} kN, Robot {r.ExpectedReaction / 1e3:0.00} kN, error {r.EquilibriumError:P2}");
         foreach (var t in r.Steps)
             _out.WriteLine($"step {t.Number}: {t.Load:P1}, {t.Iterations} rounds, {t.Cuts} cuts, u {t.MaxDisplacement:0.00}, stress {t.MaxStress:0.0} {t.MaxStressPart}, strain {t.MaxPlasticStrain:P2} {t.MaxStrainPart}, bolt {t.MaxBoltTension / 1e3:0.0} / {t.MaxBoltShear / 1e3:0.0} kN");
         foreach (var (load, bolts) in r.BoltSteps)

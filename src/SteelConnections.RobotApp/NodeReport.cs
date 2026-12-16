@@ -9,6 +9,7 @@ using SteelConnections.Core.Codes;
 using SteelConnections.Core.Connections;
 using SteelConnections.Core.Connections.CapPlate;
 using SteelConnections.Core.Connections.Corner;
+using SteelConnections.Core.Connections.PlatformT;
 using SteelConnections.Core.Joints;
 using SteelConnections.Core.Loads;
 using SteelConnections.Core.Parts;
@@ -273,37 +274,48 @@ public sealed class NodeReport
     public IEnumerable<string> CaseNames => Design?.Case.CaseNames ?? new string[0];
     public string GoverningCase => Design?.Critical?.GoverningCombination ?? CaseNames.FirstOrDefault() ?? "";
 
-    // ---- FEM: cap plates only for now
+    // ---- FEM: cap plates and Platform T for now
 
     /// <summary>FEM result of the design on screen, or null.</summary>
-    public CapPlateFemResult? Fem { get; set; }
-    public bool CanRunFem => Design is CapPlateResult { HasFem: true };
+    public FemResult? Fem { get; set; }
+    public bool CanRunFem => Design != null && NoFem is null;
+    /// <summary>Why the design has no FEM, or null if it has.</summary>
+    private string? NoFem => Design switch
+    {
+        CapPlateResult c => c.HasFem ? null : "FEM for a cap plate only works on one column below the beam, square to it.",
+        PlatformTResult t => PlatformTFem.WhyNot(t),
+        _ => $"FEM is not available yet for this type of connection ({Design?.Case.Name}). It works for a cap plate and a Platform T. The checks by formula are complete without it.",
+    };
     /// <summary>Reads the bar forces at the FEM model's cuts: joint, combination, beam half length and column length in mm.</summary>
     public Func<BeamOverColumn, string, double, double, CapPlateFemLoads>? ReadCuts { get; set; }
     /// <summary>Lengths of the shorter beam part and the column, mm.</summary>
     public Func<BeamOverColumn, (double Beam, double Column)>? BarLengths { get; set; }
 
     /// <summary>Reads the loads from Robot and returns the calculation, which can run on another thread.</summary>
-    public Func<Action<double>, CancellationToken, CapPlateFemResult> PrepareFem(string caseName, double elementSize)
+    public Func<Action<double>, CancellationToken, FemResult> PrepareFem(string caseName, double elementSize)
     {
-        if (Design is not CapPlateResult { HasFem: true, Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
-            throw new InvalidOperationException("There is no FEM for this connection.");
         string ccx = CalculixRunner.DefaultPath;
         if (!System.IO.File.Exists(ccx)) throw new InvalidOperationException("CalculiX is not installed. It must be here: " + ccx);
+        if (Design is PlatformTResult tee) return (progress, cancel) => InFolder(dir => PlatformTFem.Run(tee, caseName, elementSize, ccx, dir, progress, cancel));
+        if (Design is not CapPlateResult { HasFem: true, Design: var d, Case: CapPlateCase { Joint: var joint } } || ReadCuts is null || BarLengths is null)
+            throw new InvalidOperationException("There is no FEM for this connection.");
         var lengths = BarLengths(joint);
         var size = CapPlateFem.Size(d.Members, d.Geometry, lengths.Beam, lengths.Column, elementSize);
         var loads = ReadCuts(joint, caseName, size.BeamHalfLength!.Value, CapPlateFem.ColumnCut(d.Members, d.Geometry, size));
-        return (progress, cancel) =>
-        {
-            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SteelConnections", "fem-" + Guid.NewGuid().ToString("N"));
-            try { return CapPlateFem.Run(d.Members, d.Geometry, size, loads, d.Annex, ccx, dir, progress, cancel); }
-            finally { try { System.IO.Directory.Delete(dir, true); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } }
-        };
+        return (progress, cancel) => InFolder(dir => CapPlateFem.Run(d.Members, d.Geometry, size, loads, d.Annex, ccx, dir, progress, cancel));
+    }
+
+    /// <summary>Runs in a working folder that is gone afterwards.</summary>
+    private static FemResult InFolder(Func<string, FemResult> run)
+    {
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SteelConnections", "fem-" + Guid.NewGuid().ToString("N"));
+        try { return run(dir); }
+        finally { try { System.IO.Directory.Delete(dir, true); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
     public string FemText() => Design is null ? ""
-        : !CanRunFem ? $"There is no FEM for this connection yet. Only a cap plate on one column below the beam, square to it, has it."
-        : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes about 2 minutes with the normal mesh and about 8 minutes with the extra fine one. Larger beams take longer."
+        : NoFem is { } why ? why
+        : Fem is null ? "Not calculated yet. Click Run FEM in the ribbon. It takes about " + (Design is PlatformTResult ? "3 minutes with the normal mesh and about 6" : "2 minutes with the normal mesh and about 8") + " minutes with the extra fine one. Larger beams take longer."
         : (Fem.Passes ? "FEM: the full load is carried within 5 % plastic strain." : $"FEM: the full load is NOT carried. {Fem.StopReason}.")
           + Environment.NewLine + $"{Fem.CaseName}. Results and colours are at {Fem.LoadFactor:P0} of the load. Calculated in {Fem.Seconds / 60:0.0} min.";
 

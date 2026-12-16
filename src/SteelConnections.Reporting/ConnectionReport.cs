@@ -34,7 +34,7 @@ public static class ConnectionReport
         "Only the manual ULS combinations in the Robot model are used. Robot's automatic code combinations are not read.",
     };
 
-    public static void Save(string path, ConnectionDesign d, ReportInfo info, CapPlateFemResult? fem = null)
+    public static void Save(string path, ConnectionDesign d, ReportInfo info, FemResult? fem = null)
     {
         GlobalFontSettings.UseWindowsFontsUnderWindows = true;
         string sketch = Path.Combine(Path.GetTempPath(), "SteelConnections-" + Guid.NewGuid().ToString("N") + ".pdf"), colours = Path.ChangeExtension(sketch, ".fem.pdf");
@@ -93,7 +93,7 @@ public static class ConnectionReport
     }
 
     private static Document Build(ConnectionDesign d, ReportInfo info, string sketch,
-        CapPlateFemResult? fem, string colours)
+        FemResult? fem, string colours)
     {
         var (doc, s) = NewDocument($"{d.Case.Name}, node {info.Node}, {info.Project}", $"{info.Project}  |  Node {info.Node}  |  {d.Case.Name}");
         Front(s, d, info);
@@ -116,36 +116,24 @@ public static class ConnectionReport
     }
 
     /// <summary>FEM results as text: name, value, limit, result.</summary>
-    public static IEnumerable<(string[] Cells, bool Passes)> FemRows(CapPlateFemResult f)
+    public static IEnumerable<(string[] Cells, bool Passes)> FemRows(FemResult f)
     {
         yield return (new[] { "Load carried", f.LoadFactor.ToString("P0"), "100 %", f.FullLoad ? "OK" : "FAILS" }, f.FullLoad);
         yield return (new[] { $"Largest plastic strain ({f.MaxStrainPart})", (f.MaxPlasticStrain * 100).ToString("0.00") + " %", "5 %", f.StrainCheck.Passes ? "OK" : "FAILS" }, f.StrainCheck.Passes);
         yield return (new[] { $"Largest stress ({f.MaxStressPart})", f.MaxStress.ToString("0") + " N/mm²", "", "" }, true);
         yield return (new[] { "Largest displacement", f.MaxDisplacement.ToString("0.0") + " mm", "", "" }, true);
         foreach (var b in f.Bolts)
-            yield return (new[] { $"Bolt at x = {b.X:0}, y = {b.Y:0} mm", $"tension {Math.Max(0, b.Axial) / 1e3:0.0} kN, shear {b.Shear / 1e3:0.0} kN", "", "" }, true);
+            yield return (new[] { f.Model.BoltName(b), $"tension {Math.Max(0, b.Axial) / 1e3:0.0} kN, shear {b.Shear / 1e3:0.0} kN", "", "" }, true);
         foreach (var (name, b, c) in f.BoltChecks)
-            yield return (new[] { $"FEM bolt forces: {name} (bolt x = {b.X:0}, y = {b.Y:0})",
+            yield return (new[] { $"FEM bolt forces: {name} ({Small(f.Model.BoltName(b))})",
                 c.Unit == "N" ? $"{c.Ed / 1e3:0.0} kN, {c.Utilization:P0} used" : $"{c.Utilization:P0} used",
                 c.Unit == "N" ? $"{c.Rd / 1e3:0.0} kN" : "100 %", c.Passes ? "OK" : "FAILS" }, c.Passes);
         bool balanced = Math.Abs(f.EquilibriumError) < 0.02;
-        yield return (new[] { "Column force, FEM against Robot", $"{f.ColumnReaction / 1e3:0.0} kN / {f.RobotColumnForce / 1e3:0.0} kN", "2 % difference", balanced ? "OK" : "FAILS" }, balanced);
+        yield return (new[] { $"{f.Model.Balance.Name}, {f.Model.Balance.Model} and {f.Model.Balance.Robot}", $"{f.Reaction / 1e3:0.0} kN / {f.ExpectedReaction / 1e3:0.0} kN", "2 % difference", balanced ? "OK" : "FAILS" }, balanced);
+        static string Small(string text) => char.ToLowerInvariant(text[0]) + text.Substring(1);
     }
 
-    /// <summary>What to know before using the FEM numbers.</summary>
-    public static readonly string[] FemNotes =
-    {
-        "Solid elements with yielding steel (hardening E/1000). Beam and cap plate press on each other but can separate.",
-        "The colours run smoothly between the elements. The largest values in the table come from the elements themselves, so they can be higher than the colours show, most of all the strain.",
-        "Displacements are relative to the column end of the model, not to the building.",
-        "Welds are not modelled. They are checked in section 6.",
-        "Bolts are elastic and not tightened. They start in the middle of normal holes (EN 1090-2) and carry shear only after the hole clearance is used up.",
-        "There is no friction between beam and cap plate. FEM bolt tension already includes prying. The bolts are checked with EN 1993-1-8 Table 3.4.",
-        "Close to failure the strain grows very fast with the load, so its value there is approximate. The load carried is the result to use.",
-        "The root radius of the beam is left out, which makes the beam slightly weaker.",
-    };
-
-    private static void Fem(Section s, CapPlateFemResult f, string colours)
+    private static void Fem(Section s, FemResult f, string colours)
     {
         s.AddPageBreak();
         s.AddParagraph("8. FEM calculation", StyleNames.Heading1);
@@ -159,7 +147,7 @@ public static class ConnectionReport
             row.Cells[3].Format.Font.Bold = true; row.Cells[3].Format.Font.Color = passes ? Green : Red;
         }
         s.AddParagraph().Format.SpaceAfter = 0;
-        foreach (string n in FemNotes)
+        foreach (string n in f.Model.Notes)
             Bullet(s, n);
         s.AddPageBreak();
         var image = s.AddImage(colours);

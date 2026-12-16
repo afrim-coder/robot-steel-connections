@@ -27,11 +27,13 @@ public sealed class CalculixRunner
     public static string DefaultPath => Environment.GetEnvironmentVariable("STEELCONNECTIONS_CCX") is { Length: > 0 } custom ? custom
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteelConnections", "calculix", "ccx.exe");
 
-    public sealed record RunOutput(bool Success, string WorkDir, string Job, string Log, bool Stopped = false)
+    public sealed record RunOutput(bool Success, string WorkDir, string Job, string Log, bool Stopped = false, bool TimedOut = false)
     {
         public string FrdPath => Path.Combine(WorkDir, Job + ".frd");
         public string DatPath => Path.Combine(WorkDir, Job + ".dat");
     }
+
+    private static readonly TimeSpan LongestPause = TimeSpan.FromSeconds(10);
 
     /// <param name="onStep">Called with the load factor after every finished step. Return false to stop.</param>
     public RunOutput Run(string deck, string workDir, string job = "capplate",
@@ -54,9 +56,13 @@ public sealed class CalculixRunner
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEndAsync();
         var clock = Stopwatch.StartNew();
+        TimeSpan used = TimeSpan.Zero, seen = TimeSpan.Zero;
         double last = -1;
         while (!p.WaitForExit(300))
         {
+            // Time that the PC was asleep does not count
+            var step = clock.Elapsed - seen;
+            (used, seen) = (used + (step > LongestPause ? LongestPause : step), seen + step);
             double reached = LoadReached(Path.Combine(workDir, job + ".sta"));
             bool goOn = reached == last || onStep is null || onStep(reached);
             last = reached;
@@ -65,10 +71,10 @@ public sealed class CalculixRunner
                 try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
                 return new RunOutput(true, workDir, job, stdout.Result, Stopped: true);
             }
-            if (!cancel.IsCancellationRequested && clock.Elapsed < Timeout) continue;
+            if (!cancel.IsCancellationRequested && used < Timeout) continue;
             try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { /* already gone */ }
             cancel.ThrowIfCancellationRequested();
-            return new RunOutput(false, workDir, job, "CalculiX timed out.\n" + stdout.Result);
+            return new RunOutput(false, workDir, job, "CalculiX timed out.\n" + stdout.Result, TimedOut: true);
         }
         p.WaitForExit();
         string log = stdout.Result + stderr.Result;

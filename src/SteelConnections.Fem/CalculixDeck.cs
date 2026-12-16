@@ -18,11 +18,17 @@ public sealed record NodalLoad(double Fx, double Fy, double Fz, double Mx, doubl
 public sealed record FemLoadCase(string Name, NodalLoad BeamNeg, NodalLoad BeamPos, double LoadFactor = 1.0,
     NodalLoad? LineNeg = null, NodalLoad? LinePos = null);
 
-public sealed record FemMaterials(SteelGrade Plate, double PlateT, SteelGrade Beam, double BeamT, SteelGrade Column, double ColumnT);
+/// <param name="Steels">Steel and the thickness that fy belongs to, by the name of the material in the mesh.</param>
+public sealed record FemMaterials(IReadOnlyDictionary<string, (SteelGrade Grade, double T)> Steels)
+{
+    /// <summary>Of a cap plate.</summary>
+    public FemMaterials(SteelGrade plate, double plateT, SteelGrade beam, double beamT, SteelGrade column, double columnT)
+        : this(new Dictionary<string, (SteelGrade, double)> { ["PLATESTEEL"] = (plate, plateT), ["BEAMSTEEL"] = (beam, beamT), ["COLSTEEL"] = (column, columnT) }) { }
+}
 
 /// <summary>
 /// Writes a CalculiX input deck: C3D8I solids, GAPUNI contact, elastic-plastic steel (EN 1993-1-5
-/// Annex C.6: hardening slope E/1000), one nonlinear static step. The column end is fixed node by node
+/// Annex C.6: hardening slope E/1000), one nonlinear static step. The support is fixed node by node
 /// and the beam end forces are spread over the cut section.
 /// </summary>
 public static class CalculixDeck
@@ -30,12 +36,12 @@ public static class CalculixDeck
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     private static string F(double v) => v.ToString("0.######E+00", Inv);
 
-    public static string Write(CapPlateMesher.Result model, FemMaterials mat, FemLoadCase load,
+    public static string Write(FemModel model, FemMaterials mat, FemLoadCase load,
         double friction = 0)
     {
         var m = model.Mesh;
         var sb = new StringBuilder();
-        sb.AppendLine("** Steel connections plugin: cap plate under continuous beam");
+        sb.AppendLine("** Steel connections plugin");
         sb.AppendLine($"** Load case: {load.Name}, factor {load.LoadFactor.ToString(Inv)}");
         sb.AppendLine("*NODE, NSET=NALL");
         for (int i = 1; i <= m.NodeCount; i++)
@@ -54,12 +60,10 @@ public static class CalculixDeck
         foreach (string set in sets.Where(x => m.Materials.TryGetValue(x, out var mt) && mt != "BOLTSTEEL")) sb.AppendLine(set);
         sb.AppendLine("*ELSET, ELSET=SHANKS");
         foreach (var b in model.Bolts) sb.AppendLine(b.Set);
-        sb.AppendLine("*NSET, NSET=COLUMN");
-        foreach (var chunk in Chunk(m.Ends["COLUMN"].Nodes.Select(x => x.ToString(Inv)), 12)) sb.AppendLine(string.Join(", ", chunk));
+        sb.AppendLine($"*NSET, NSET={model.Held}");
+        foreach (var chunk in Chunk(m.Ends[model.Held].Nodes.Select(x => x.ToString(Inv)), 12)) sb.AppendLine(string.Join(", ", chunk));
 
-        WriteSteel(sb, "PLATESTEEL", mat.Plate, mat.PlateT);
-        WriteSteel(sb, "BEAMSTEEL", mat.Beam, mat.BeamT);
-        WriteSteel(sb, "COLSTEEL", mat.Column, mat.ColumnT);
+        foreach (var steel in mat.Steels) WriteSteel(sb, steel.Key, steel.Value.Grade, steel.Value.T);
         sb.AppendLine("*MATERIAL, NAME=BOLTSTEEL");
         sb.AppendLine("*ELASTIC");
         sb.AppendLine($"{F(SteelGrade.E)}, 0.3");
@@ -73,15 +77,16 @@ public static class CalculixDeck
         if (sets.Contains("LOOSE"))
         {
             int next = m.Elements.Max(e => e.Id);
-            sb.AppendLine("*SPRING, ELSET=LOOSE").AppendLine("1, 1").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
+            var (first, second) = model.BoltAxis == 0 ? (2, 3) : (1, 2);   // the directions square to the bolts
+            sb.AppendLine("*SPRING, ELSET=LOOSE").AppendLine($"{first}, {first}").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
             sb.AppendLine("*ELEMENT, TYPE=SPRING2, ELSET=LOOSEY");
             foreach (var e in m.InSet("LOOSE")) sb.AppendLine($"{++next}, {string.Join(", ", e.Nodes)}");
-            sb.AppendLine("*SPRING, ELSET=LOOSEY").AppendLine("2, 2").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
+            sb.AppendLine("*SPRING, ELSET=LOOSEY").AppendLine($"{second}, {second}").AppendLine($"{LooseStiffness.ToString("0.0", Inv)}, 0.");
         }
         if (friction > 0) WriteFriction(sb, m, friction);
 
         sb.AppendLine("*BOUNDARY");
-        sb.AppendLine("COLUMN, 1, 3");
+        sb.AppendLine($"{model.Held}, 1, 3");
 
         // CalculiX must stop at each of these loads, so that two runs can be compared at the same one.
         sb.AppendLine("*TIME POINTS, NAME=LOADS");
@@ -104,7 +109,7 @@ public static class CalculixDeck
         sb.AppendLine("PEEQ, S");
         sb.AppendLine("*EL PRINT, ELSET=SHANKS");
         sb.AppendLine("S");
-        sb.AppendLine("*NODE PRINT, NSET=COLUMN, TOTALS=ONLY");
+        sb.AppendLine($"*NODE PRINT, NSET={model.Held}, TOTALS=ONLY");
         sb.AppendLine("RF");
         sb.AppendLine("*END STEP");
         return sb.ToString();

@@ -47,13 +47,13 @@ The last run is logged in `%LOCALAPPDATA%\SteelConnections\last-run.log`.
 - [x] Bolt shear, tension, bearing, punching, interaction; fillet welds (simplified and directional)
 - [x] Governing combination per check
 - [x] Add-in skeleton and model reader (manual ULS combinations)
-- [x] PDF report, window with drawings, FEM for cap plates (CalculiX)
+- [x] PDF report, window with drawings, FEM for cap plates and Platform T (CalculiX)
 - [x] Connection types found from the selected node: cap plate under a continuous beam, pinned column base plate
 - [ ] Other connection types, code combinations
 
 ## FEM calculation
 
-**Run FEM** calculates the connection with yielding steel and shows displacement, stress and plastic strain in colour.
+**Run FEM** calculates a cap plate or a Platform T with yielding steel and shows displacement, stress and plastic strain in colour.
 It starts [CalculiX](https://www.dhondt.de) (GPL, a separate program) from `%LOCALAPPDATA%\SteelConnections\calculix\ccx.exe`.
 Install it with `tools/install-calculix.ps1`, or set `STEELCONNECTIONS_CCX` to another `ccx.exe`.
 
@@ -61,4 +61,7 @@ Install it with `tools/install-calculix.ps1`, or set `STEELCONNECTIONS_CCX` to a
 - Welds and root radii are not modelled. Use the component checks for welds.
 - `FEM_LOAD` (`uplift`, `moment`), `FEM_FITTED=fitted` and `FEM_MU` (friction) give the comparison runs behind the prying force in the bolt checks.
 - The limit is 5 % plastic strain (EN 1993-1-5 Annex C.8). Close to failure the strain value is approximate.
+- Platform T: both beams, the plates and the bolts. The bolts start against the hole edges, so the beam does not drop first. The shear of the design acts on the cut end of the beam, with Robot's moment for a moment connection and without moment at the bolts for a hinge. The beam that runs on is held at both cuts, without bending of its own. Notch stiffeners and a web doubler are not in it.
+- A new type needs a mesher that returns a `FemModel`; `FemSolver`, the colours and the reports work with any of them.
+- `PlatformTFemTests` runs node 20 as a hinge and as a moment connection. `FEM_SIZE` sets the element size.
 - `CapPlateFemRunTests` runs node 22 when CalculiX is installed. `FEM_SIZE` sets the element size and `FEM_CASE` (`bare`, `m24`, `heb260`) another connection.
